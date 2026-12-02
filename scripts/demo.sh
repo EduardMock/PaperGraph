@@ -2,10 +2,12 @@
 # Try PaperGraph without Overleaf: builds a throwaway git repository from examples/demo (a made-up
 # paper), syncs it and serves the viewer. Everything lives in a temporary directory.
 #   scripts/demo.sh [port]        then open http://127.0.0.1:<port>
+# If `papergraph` is not on your PATH, set PAPERGRAPH_RUN, e.g. PAPERGRAPH_RUN="micromamba run -n papergraph".
 set -euo pipefail
 PORT="${1:-8791}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-RUN="${PAPERGRAPH_RUN:-micromamba run -n papergraph}"
+[ -f "$REPO/local/app.env" ] && . "$REPO/local/app.env"     # optional local settings, e.g. PAPERGRAPH_RUN
+RUN="${PAPERGRAPH_RUN:-}"                                    # e.g. "micromamba run -n papergraph"; empty: papergraph is on PATH
 T="${PAPERGRAPH_DEMO_DIR:-$(mktemp -d)}"
 export GIT_AUTHOR_NAME=demo GIT_AUTHOR_EMAIL=demo@example.org GIT_COMMITTER_NAME=node GIT_COMMITTER_EMAIL=node@example.org
 if [ ! -d "$T/remote.git" ]; then

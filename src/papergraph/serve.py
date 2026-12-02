@@ -32,7 +32,7 @@ from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _safe, _
 
 _SI = re.compile(r"^(Figure|Table) S(\d+)$")
 _SHOWN = ("section", "abstract", "paragraph") + _FLOAT_KINDS
-DEFAULT_PORT = 8770 
+DEFAULT_PORT = 8770
 
 
 def _owner(units: list[sqlite3.Row], file: str | None, line: int | None) -> str | None:
