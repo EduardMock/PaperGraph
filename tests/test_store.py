@@ -55,3 +55,30 @@ def test_event_payload_has_no_text(conn, mini_dir):
     snap(conn, (mini_dir / "main.tex").read_text(), "a1")
     p = conn.execute("SELECT payload FROM events").fetchone()[0]
     assert "Clustering" not in p and json.loads(p)["sha"] == "a1"
+
+
+def test_insert_above_and_move_paragraph_rebinds_offsets(conn, mini_dir):
+    from papergraph.texlex import lex
+    from papergraph.textnorm import text_hash
+    t = (mini_dir / "main.tex").read_text(); snap(conn, t, "a1")
+    before = {r["id"]: r for r in current_sentences(conn)}
+    secs = {u["slug"]: u["id"] for u in current_units(conn, "section")}
+    moved = "Peptides cluster cleanly \\TODO{cite data}.\n"
+    para = next(u for u in current_units(conn, "paragraph") if u["parent_id"] == secs["sec-conclusion"])
+    t2 = (t.replace("\\section{Introduction}\n", "\\section{Introduction}\nA new opening sentence sits here.\n\n")
+           .replace(moved, "")
+           .replace("\n% \\subsection{Old system}", "\n" + moved + "\n% \\subsection{Old system}"))
+    assert t2.count(moved) == 1 and t2 != t
+    st = snap(conn, t2, "a2", "a1")
+    assert st.sentences_retired == 0 and st.sentences_new == 1
+    after = {r["id"]: r for r in current_sentences(conn)}
+    assert set(before) <= set(after)
+    lx = lex(t2)
+    for sid, old in before.items():
+        s = after[sid]
+        assert s["start_off"] != old["start_off"]
+        assert s["anchor_exact"] == t2[s["start_off"]:s["end_off"]]
+        assert s["text_hash"] == text_hash(lx.masked[s["start_off"]:s["end_off"]]) == old["text_hash"]
+    unit = conn.execute("SELECT * FROM units WHERE id=?", (para["id"],)).fetchone()
+    assert unit["retired_snapshot"] is None and unit["parent_id"] == secs["sec-methods"]
+    assert unit["start_off"] == t2.index(moved)
