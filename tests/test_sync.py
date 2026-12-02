@@ -1,0 +1,51 @@
+import fcntl
+
+import pytest
+
+from papergraph.cli import main
+from papergraph.db import connect
+from papergraph.sync import Locked, sync_paper
+from gitutil import commit_file, git
+
+
+def test_sync_writes_vault(cfg):
+    r = sync_paper(cfg, "MINI")
+    assert r.changed and (cfg.vault_path("MINI") / "0_MINI.md").exists() and r.findings_open == 3
+
+def test_second_sync_zero_writes(cfg):
+    sync_paper(cfg, "MINI"); r = sync_paper(cfg, "MINI")
+    assert not r.changed and r.write.written == [] and r.stats is None
+
+def test_unchanged_sha_no_snapshot(cfg):
+    sync_paper(cfg, "MINI"); sync_paper(cfg, "MINI")
+    assert connect(cfg.db_path("MINI")).execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+
+def test_new_commit_updates(cfg, repos, mini_dir):
+    sync_paper(cfg, "MINI")
+    commit_file(repos, "main.tex", (mini_dir / "main.tex").read_text().replace("614", "612"))
+    r = sync_paper(cfg, "MINI")
+    assert r.changed and r.stats.sentences_retired == 0 and r.write.written != []
+
+def test_no_push_and_source_untouched(cfg, repos):
+    refs = git(repos.remote, "for-each-ref"); head = git(repos.source, "rev-parse", "HEAD")
+    sync_paper(cfg, "MINI")
+    assert git(repos.remote, "for-each-ref") == refs and git(repos.source, "rev-parse", "HEAD") == head
+    assert git(repos.source, "status", "--porcelain") == ""
+
+def test_lock(cfg):
+    with open(cfg.lock_path("MINI"), "w") as fh:          # parent dir created by the fixture
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(Locked): sync_paper(cfg, "MINI")
+        assert main(["--config", str(cfg.root / "config.toml"), "sync", "--paper", "MINI"]) == 75
+
+def test_config_settings_applied_once(cfg, capsys):
+    path = cfg.root / "config.toml"
+    path.write_text(path.read_text() + "[paper.word_targets]\nsec-pep = 5\nnosuch = 9\n"
+                    "[paper.section_modes]\nintroduction = \"suggest\"\n")
+    c = ["--config", str(path)]
+    assert main(c + ["sync", "--paper", "MINI"]) == 0 and "nosuch" in capsys.readouterr().err
+    assert main(c + ["sync", "--paper", "MINI", "--force"]) == 0
+    db = connect(cfg.db_path("MINI"))
+    assert db.execute("SELECT count(*) FROM events WHERE command IN ('SetWordTarget','SetSectionMode')").fetchone()[0] == 2
+    assert db.execute("SELECT count(*) FROM findings WHERE rule='word-budget'").fetchone()[0] == 1
+    assert db.execute("SELECT count(*) FROM sync_runs WHERE status='ok'").fetchone()[0] == 2

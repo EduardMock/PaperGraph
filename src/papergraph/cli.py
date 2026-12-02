@@ -1,0 +1,119 @@
+"""Command line: `papergraph sync|todos|search|dismiss|show`."""
+from __future__ import annotations
+
+import argparse
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+from papergraph.commands import DismissFinding, execute
+from papergraph.config import Config, load_config
+from papergraph.db import connect
+from papergraph.store import current_sentences, current_units, search
+from papergraph.sync import Locked, actor, sync_paper
+
+EX_TEMPFAIL = 75
+_TODO_STATES = (("live", "Live"), ("dormant", "Dormant"), ("plain", "Plain"))
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="papergraph")
+    p.add_argument("--config", type=Path,
+                   default=Path(os.environ.get("PAPERGRAPH_CONFIG") or "config.toml"))
+    sub = p.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("sync", help="mirror, snapshot, lint and write the vault")
+    s.add_argument("--paper", required=True, dest="key")
+    s.add_argument("--force", action="store_true")
+    s.add_argument("--no-fetch", action="store_true")
+    s = sub.add_parser("todos", help="live, dormant and plain todos")
+    s.add_argument("key")
+    s = sub.add_parser("search", help="full-text search")
+    s.add_argument("key")
+    s.add_argument("query")
+    s = sub.add_parser("dismiss", help="dismiss a finding by fingerprint")
+    s.add_argument("key")
+    s.add_argument("fp")
+    s.add_argument("--reason", required=True)
+    s = sub.add_parser("show", help="unit and sentence ids covering FILE:LINE")
+    s.add_argument("key")
+    s.add_argument("location")
+    return p
+
+
+def _sync(cfg: Config, a: argparse.Namespace) -> int:
+    try:
+        r = sync_paper(cfg, a.key, force=a.force, fetch=not a.no_fetch)
+    except Locked:
+        print(f"papergraph: {a.key}: another sync is running", file=sys.stderr)
+        return EX_TEMPFAIL
+    print(f"{r.key} {r.sha[:7]} changed={'yes' if r.changed else 'no'} "
+          f"written={len(r.write.written)} findings_open={r.findings_open}")
+    return 0
+
+
+def _todos(conn: sqlite3.Connection, a: argparse.Namespace) -> int:
+    rows = conn.execute("SELECT file, line, state, text FROM todos ORDER BY file, line, id").fetchall()
+    for state, title in _TODO_STATES:
+        print(f"{title}:")
+        mine = [r for r in rows if r["state"] == state]
+        for r in mine:
+            print(f"  {r['file']}:{r['line']} {' '.join((r['text'] or '').split())}")
+        if not mine:
+            print("  none")
+    return 0
+
+
+def _search(conn: sqlite3.Connection, a: argparse.Namespace) -> int:
+    hits = search(conn, a.query)
+    for h in hits:
+        print(f"{h['owner_id']} {h['kind']} {' '.join(h['snippet'].split())}")
+    return 0 if hits else 1
+
+
+def _dismiss(conn: sqlite3.Connection, a: argparse.Namespace) -> int:
+    r = execute(conn, DismissFinding(a.fp, a.reason), actor(), "cli")
+    if r.status == "rejected":
+        print(f"papergraph: cannot dismiss {a.fp}: {r.reason}", file=sys.stderr)
+        return 1
+    print(f"dismissed {a.fp}")
+    return 0
+
+
+def _show(conn: sqlite3.Connection, a: argparse.Namespace) -> int:
+    file, _, line_s = a.location.rpartition(":")
+    if not file or not line_s.isdigit():
+        print(f"papergraph: expected FILE:LINE, got {a.location!r}", file=sys.stderr)
+        return 2
+    line = int(line_s)
+    units = {u["id"]: u for u in current_units(conn)}
+    out = [f"{u['id']} {u['kind']} {u['file']}:{u['line_start']}-{u['line_end']}" for u in units.values()
+           if u["file"] == file and u["line_start"] is not None and u["line_start"] <= line <= u["line_end"]]
+    out += [f"{s['id']} sentence {file}:{s['line']}-{s['line']}" for s in current_sentences(conn)
+            if s["line"] == line and units[s["unit_id"]]["file"] == file]
+    for row in out:
+        print(row)
+    return 0 if out else 1
+
+
+_QUERIES = {"todos": _todos, "search": _search, "dismiss": _dismiss, "show": _show}
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = _parser().parse_args(argv)
+    try:
+        cfg = load_config(a.config)
+    except FileNotFoundError:
+        print(f"papergraph: config not found: {a.config}", file=sys.stderr)
+        return 2
+    if a.key not in cfg.papers:
+        print(f"papergraph: unknown paper {a.key!r} (known: {', '.join(sorted(cfg.papers)) or 'none'})",
+              file=sys.stderr)
+        return 2
+    if a.command == "sync":
+        return _sync(cfg, a)
+    conn = connect(cfg.db_path(a.key))
+    try:
+        return _QUERIES[a.command](conn, a)
+    finally:
+        conn.close()

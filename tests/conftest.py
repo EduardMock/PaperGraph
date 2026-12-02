@@ -1,10 +1,11 @@
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from papergraph.config import PaperConfig
+from papergraph.config import Config, PaperConfig, load_config
 from papergraph.db import connect
 from papergraph.lint import lint_docs, record_findings
 from papergraph.texparse import parse_tex
@@ -55,3 +56,23 @@ def synced(conn, mini_dir):
     record_findings(conn, 1, lint_docs(docs, frozenset({"kim2020", "fisher1936", "unused2001"})))
     assert not conn.in_transaction
     return conn
+
+
+@pytest.fixture
+def cfg(tmp_path, repos) -> Config:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        'state_dir = "state"\n'
+        f"vaults_root = {json.dumps(str(tmp_path / 'vaults'))}\n\n"
+        "[[paper]]\n"
+        'key = "MINI"\n'
+        'overleaf_id = "mini"\n'
+        'branch = "main"\n'
+        'main = "main.tex"\n'
+        'si = "SI.tex"\n'
+        f"source_clone = {json.dumps(str(repos.source))}\n"
+        'abstract_macro = "normalsize"\n'
+    )
+    c = load_config(path)
+    c.state_dir.mkdir(parents=True)
+    return c
