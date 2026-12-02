@@ -21,6 +21,11 @@ class PaperConfig:
     section_modes: dict[str, str]
 
 
+def vault_git_dir(state_dir: Path, key: str) -> Path:
+    """Git dir that versions a paper's vault; kept under state_dir, outside the vault."""
+    return state_dir / "vault-git" / f"{key}.git"
+
+
 @dataclass(frozen=True)
 class Config:
     root: Path
@@ -38,7 +43,7 @@ class Config:
         return self.vaults_root / f"PaperGraph-{key}"
 
     def vault_git_path(self, key: str) -> Path:
-        return self.state_dir / "vault-git" / f"{key}.git"
+        return vault_git_dir(self.state_dir, key)
 
     def lock_path(self, key: str) -> Path:
         return self.state_dir / f"{key}.lock"

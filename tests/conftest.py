@@ -76,3 +76,10 @@ def cfg(tmp_path, repos) -> Config:
     c = load_config(path)
     c.state_dir.mkdir(parents=True)
     return c
+
+
+@pytest.fixture
+def synced_cfg(cfg) -> Config:
+    from papergraph.sync import sync_paper
+    sync_paper(cfg, "MINI")
+    return cfg

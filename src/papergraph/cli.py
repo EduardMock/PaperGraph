@@ -1,4 +1,4 @@
-"""Command line: `papergraph sync|todos|search|dismiss|show`."""
+"""Command line: `papergraph sync|todos|search|dismiss|show|check`."""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +10,8 @@ from pathlib import Path
 from papergraph.commands import DismissFinding, execute
 from papergraph.config import Config, load_config
 from papergraph.db import connect
+from papergraph.gitmirror import Mirror
+from papergraph.invariants import check_invariants
 from papergraph.store import current_sentences, current_units, search
 from papergraph.sync import Locked, actor, sync_paper
 
@@ -38,6 +40,9 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("show", help="unit and sentence ids covering FILE:LINE")
     s.add_argument("key")
     s.add_argument("location")
+    s = sub.add_parser("check", help="verify invariants and list open findings (no sync)")
+    s.add_argument("key")
+    s.add_argument("--strict", action="store_true", help="also fail on open error findings")
     return p
 
 
@@ -96,6 +101,30 @@ def _show(conn: sqlite3.Connection, a: argparse.Namespace) -> int:
     return 0 if out else 1
 
 
+def _check(cfg: Config, a: argparse.Namespace) -> int:
+    path = cfg.db_path(a.key)
+    if not path.is_file():
+        print(f"papergraph: {a.key}: no database at {path}; run sync first", file=sys.stderr)
+        return 2
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        violations = check_invariants(conn, cfg.vault_path(a.key), Mirror(cfg.mirror_path(a.key)),
+                                      cfg.papers[a.key], cfg.state_dir)
+        findings = conn.execute("SELECT rule, severity, file, line, message FROM findings WHERE status='open' "
+                                "ORDER BY coalesce(file, ''), coalesce(line, 0), rule").fetchall()
+    finally:
+        conn.close()
+    for v in violations:
+        print(f"VIOLATION {v.code} {v.detail}")
+    for f in findings:
+        print(f"{f['rule']} {f['file']}:{f['line']} {f['message']}")
+    print(f"check: {len(violations)} violations, {len(findings)} open findings")
+    if violations or (a.strict and any(f["severity"] == "error" for f in findings)):
+        return 1
+    return 0
+
+
 _QUERIES = {"todos": _todos, "search": _search, "dismiss": _dismiss, "show": _show}
 
 
@@ -120,6 +149,8 @@ def _main(a: argparse.Namespace) -> int:
         return 2
     if a.command == "sync":
         return _sync(cfg, a)
+    if a.command == "check":
+        return _check(cfg, a)
     conn = connect(cfg.db_path(a.key))
     try:
         return _QUERIES[a.command](conn, a)
