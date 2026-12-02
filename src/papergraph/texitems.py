@@ -10,7 +10,7 @@ import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-from papergraph.texlex import Comment, Span, line_of
+from papergraph.texlex import CITE_NAME, Comment, Span, line_of
 from papergraph.texparse import ParsedDoc
 
 
@@ -44,7 +44,7 @@ class Dormant:
     labels: list[str]
 
 
-_REF = re.compile(r"\\(ref|cref|Cref|eqref|autoref|cite[a-zA-Z]*)\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]*)\}")
+_REF = re.compile(r"\\(ref|cref|Cref|eqref|autoref|pageref|" + CITE_NAME + r")\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]*)\}")
 _KEY_NOISE = re.compile(r"\[[^\]]*\]|\*")
 _SI = re.compile(r"\b(Figure|Fig\.|Table)[~\s]?S(\d+)")
 _TODO = re.compile(r"\\(todo|TODO)\s*(?:\[[^\]]*\])?\s*\{")
@@ -86,7 +86,7 @@ def extract_refs(doc: ParsedDoc) -> list[Ref]:
     lx, body = doc.lex, doc.body
     out: list[Ref] = []
     for m in _REF.finditer(lx.masked, body.start, body.end):
-        kind = "cite" if m.group(1).startswith("cite") else "ref"
+        kind = "cite" if "cite" in m.group(1).lower() else "ref"
         for key in m.group(2).split(","):
             key = "".join(_KEY_NOISE.sub("", key).split())   # natbib/mcite: *key, [note]key
             if key:

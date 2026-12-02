@@ -127,3 +127,14 @@ def test_cite_keys_lose_stars_and_notes():
     d = parse_tex(_w("Text \\cite{[See the note in ]feyn54,*Arduengo1992, *[x]epr} and \\citep[e.g.][p.~3]{kim2020}.\n"),
                   "a.tex")
     assert [r.target for r in extract_refs(d) if r.kind == "cite"] == ["feyn54", "Arduengo1992", "epr", "kim2020"]
+
+
+def test_cite_variants_env_ends_and_repeats_around_cites():
+    from papergraph.texitems import extract_refs
+    d = parse_tex(_w("\\section{A}\nSee Ref.~\\onlinecite{kim2020} and \\parencite{fisher1936} and \\Textcite{unused2001}.\n\n"
+                     "Cases \\cite{kim2020} and \\cite{fisher1936}\nand more cases here.\n\n"
+                     "\\begin{acks}\nThanks to all.\n\\end{acks}\n"), "a.tex")
+    assert [r.target for r in extract_refs(d) if r.kind == "cite"] == ["kim2020", "fisher1936", "unused2001",
+                                                                        "kim2020", "fisher1936"]
+    rules = {f.rule for f in lint_docs([d], BIB)}
+    assert not rules & {"cite-key-outside-cite", "word-repeated", "para-truncated"}

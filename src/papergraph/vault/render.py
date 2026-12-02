@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 
 from papergraph.config import PaperConfig
 from papergraph.store import current_snapshot, doc_parts
+from papergraph.texlex import CITE_NAME
 from papergraph.textnorm import to_plain
 
 NOTES_HEADING = "## Notes"
@@ -24,7 +25,7 @@ _FLOAT_NAME = {"figure": "Figure", "table": "Table"}
 _BLOCK_KINDS = ("paragraph", "abstract")              # the atomic units: one note each
 NOTE_KINDS = ("section",) + _BLOCK_KINDS + _FLOAT_KINDS  # every unit that is a node of the graph
 _ENV = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}")
-_REF_CMD = re.compile(r"\\(?:cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|label)\*?\s*\{[^{}]*\}")
+_REF_CMD = re.compile(r"\\(?:" + CITE_NAME + r"|ref|cref|Cref|eqref|autoref|pageref|label)\*?\s*\{[^{}]*\}")
 _YAML_SPECIAL = re.compile(r"[:#\[\]{},&*!|>'\"%@`]")
 _YAML_PLAIN_WORDS = {"", "true", "false", "yes", "no", "on", "off", "null", "~"}
 _NUMBERISH = re.compile(r"^(?:[-+.\d][\d._eE+-]*|[-+]?0[xXoObB][0-9a-fA-F_]+|[-+]?\.(?:inf|nan))$", re.I)

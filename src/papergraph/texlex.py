@@ -32,6 +32,10 @@ class LexResult:
     line_starts: list[int]
 
 
+# Citation command names: \cite and its natbib/biblatex/revtex variants (\citep, \citeauthor, \parencite,
+# \textcite, \autocite, \footcite, \onlinecite, ...).
+CITE_NAME = r"(?:[Oo]nline|[Pp]aren|[Tt]ext|[Aa]uto|[Ff]oot|[Ss]mart|[Ss]uper)?[Cc]ite[a-zA-Z]*"
+
 VERBATIM_ENVS = ("verbatim", "verbatim*", "Verbatim", "Verbatim*", "BVerbatim", "LVerbatim", "lstlisting",
                  "minted", "comment")
 _VERB = re.compile(r"\\verb\*?([^A-Za-z*\s])")

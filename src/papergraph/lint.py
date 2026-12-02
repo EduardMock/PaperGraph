@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Sequence
 
 from papergraph.sentences import DISPLAY_ENVS
-from papergraph.texlex import VERBATIM_ENVS
+from papergraph.texlex import CITE_NAME, VERBATIM_ENVS
 from papergraph.store import slugify
 from papergraph.texitems import extract_refs
 from papergraph.texlex import brace_errors, line_of
@@ -20,7 +20,7 @@ UNTITLED = "(untitled)"   # as vault.render.UNTITLED; lint must not import the v
 MIN_KEY_LEN = 6
 
 _CITE_CMD = re.compile(
-    r"\\cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{[^{}]*\}"
+    r"\\" + CITE_NAME + r"\*?\s*(?:\[[^\]]*\]\s*){0,2}\{[^{}]*\}"
     r"|\\(?:url|path|nolinkurl)\s*\{[^{}]*\}"
     r"|\\href\s*\{[^{}]*\}"
 )
@@ -36,6 +36,7 @@ _TRAIL_DISPLAY = re.compile(
     re.S,
 )
 _NEXT_DISPLAY = re.compile(r"\s*(?:\\begin\s*\{(?:" + _BREAK_ENVS + r")\}|\\\[|\$\$)")
+_TRAIL_ENV_MARK = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}\s*$")
 _TRAIL_INCLUDE = re.compile(r"\\(?:input|include|subfile)\s*\{[^{}]*\}\s*$|\\(?:sub)?import\*?\s*\{[^{}]*\}\s*\{[^{}]*\}\s*$")
 _SIGN_OFF_WORDS = 6
 _ENDS = ".?!:"
@@ -73,7 +74,7 @@ def _truncated(text: str) -> bool:
     while True:
         if _TRAIL_DISPLAY.search(text) or _TRAIL_INCLUDE.search(text):   # an included file continues it
             return False
-        new = _TRAIL_TODO.sub("", text).rstrip()
+        new = _TRAIL_ENV_MARK.sub("", _TRAIL_TODO.sub("", text)).rstrip()
         if new == text:
             break
         text = new
@@ -150,7 +151,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
                 if len(text) > OVERSIZE:
                     add("para-oversize", "warn", doc, b.line_end,
                         f"Paragraph longer than {OVERSIZE} characters", bkey)
-            pm = _REPEAT.search(to_plain(text))
+            pm = _REPEAT.search(to_plain(_CITE_CMD.sub(" [cite] ", text)))   # "\\cite{a} and \\cite{b} and"
             if pm:
                 word = pm.group(1).lower()
                 raw = re.search(r"\b" + re.escape(word) + r"\s+" + re.escape(word) + r"\b", text, re.IGNORECASE)

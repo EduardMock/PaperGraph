@@ -7,8 +7,10 @@ import re
 
 from pylatexenc.latex2text import LatexNodes2Text
 
+from papergraph.texlex import CITE_NAME
+
 _WS = re.compile(r"\s+")
-_REFS = re.compile(r"\\(cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|pageref|label)\*?(?:\s*\[[^\]]*\])*\s*\{[^{}]*\}")
+_REFS = re.compile(r"\\(" + CITE_NAME + r"|ref|cref|Cref|eqref|autoref|pageref|label)\*?(?:\s*\[[^\]]*\])*\s*\{[^{}]*\}")
 REF = "[ref]"
 _REF_TEXT = {"ref": REF, "cref": REF, "Cref": REF, "eqref": REF, "autoref": REF, "pageref": REF,
              "citeauthor": "[author]", "Citeauthor": "[author]", "citeyear": "[year]", "citeyearpar": "[year]"}
