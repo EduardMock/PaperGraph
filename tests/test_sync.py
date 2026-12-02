@@ -130,3 +130,20 @@ def test_edit_between_ingest_and_write_survives_sync(cfg, repos, mini_dir, monke
     monkeypatch.setattr(sync_mod, "apply_user_edits", real)
     r = sync_paper(cfg, "MINI")
     assert r.write.skipped == [] and "groups related frames" in p.read_text() and p.read_text().endswith("saved during sync\n")
+
+
+def test_stored_text_is_refreshed_when_text_rules_change(cfg):
+    from papergraph.db import connect
+    sync_paper(cfg, "MINI")
+    conn = connect(cfg.db_path("MINI"))
+    conn.execute("UPDATE units SET text_plain='stale' WHERE kind='paragraph'")
+    conn.execute("UPDATE sentences SET text_plain='stale'")
+    conn.execute("UPDATE meta SET value='0' WHERE key='text_version'")
+    conn.commit()
+    ids = [r[0] for r in conn.execute("SELECT id FROM sentences ORDER BY id")]
+    r = sync_paper(cfg, "MINI")
+    assert not r.changed
+    assert conn.execute("SELECT count(*) FROM units WHERE text_plain='stale'").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM sentences WHERE text_plain='stale'").fetchone()[0] == 0
+    assert [r[0] for r in conn.execute("SELECT id FROM sentences ORDER BY id")] == ids
+    conn.close()

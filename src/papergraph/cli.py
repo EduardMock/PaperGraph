@@ -12,9 +12,10 @@ from papergraph.config import Config, load_config
 from papergraph.db import connect
 from papergraph.gitmirror import Mirror
 from papergraph.invariants import check_invariants
-from papergraph.serve import DEFAULT_PORT, serve
+from papergraph.literature import Library
+from papergraph.serve import DEFAULT_PORT, serve, web_actions
 from papergraph.store import current_sentences, current_units, search
-from papergraph.sync import Locked, actor, edit_note, sync_paper
+from papergraph.sync import Locked, actor, sync_paper
 
 EX_TEMPFAIL = 75
 _TODO_STATES = (("live", "Live"), ("dormant", "Dormant"), ("plain", "Plain"))
@@ -162,9 +163,11 @@ def _main(a: argparse.Namespace) -> int:
         if not path.is_file():
             print(f"papergraph: {a.key}: no database at {path}; run sync first", file=sys.stderr)
             return 2
-        save = None if a.read_only else (lambda owner, body, base: edit_note(cfg, a.key, owner, body, base))
+        connect(path).close()   # bring an older database up to the current schema before read-only use
         return serve(path, cfg.papers[a.key], a.host, a.port, Mirror(cfg.mirror_path(a.key)),
-                     cfg.state_dir / "cache" / "preview", cfg.vault_path(a.key).name, save)
+                     cfg.state_dir / "cache" / "preview", cfg.vault_path(a.key).name,
+                     None if a.read_only else web_actions(cfg, a.key),
+                     Library(cfg.zotero_dir, cfg.zotpilot_chroma))
     conn = connect(cfg.db_path(a.key))
     try:
         return _QUERIES[a.command](conn, a)

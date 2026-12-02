@@ -32,6 +32,8 @@ class Config:
     state_dir: Path
     vaults_root: Path
     papers: dict[str, PaperConfig]
+    zotero_dir: Path | None = None        # holds zotero.sqlite and better-bibtex.sqlite; read-only
+    zotpilot_chroma: Path | None = None   # ZotPilot chroma store; read-only
 
     def db_path(self, key: str) -> Path:
         return self.state_dir / f"{key}.sqlite"
@@ -82,4 +84,6 @@ def load_config(path: Path) -> Config:
         state_dir=root / data.get("state_dir", "state"),
         vaults_root=Path(data["vaults_root"]),
         papers=papers,
+        zotero_dir=Path(data["zotero_dir"]) if data.get("zotero_dir") else None,
+        zotpilot_chroma=Path(data["zotpilot_chroma"]) if data.get("zotpilot_chroma") else None,
     )

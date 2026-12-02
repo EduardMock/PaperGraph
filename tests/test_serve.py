@@ -105,16 +105,17 @@ def test_unit_and_image_endpoints(cfg):
 def test_note_saved_through_page_reaches_vault(cfg):
     import urllib.error
     from papergraph.db import connect
-    from papergraph.sync import edit_note, sync_paper
+    from papergraph.serve import web_actions
+    from papergraph.sync import sync_paper
     sync_paper(cfg, "MINI")
     paper = cfg.papers["MINI"]
-    save = lambda owner, body, base: edit_note(cfg, "MINI", owner, body, base)
-    server = make_server(cfg.db_path("MINI"), paper, "127.0.0.1", 0, None, None, cfg.vault_path("MINI").name, save)
+    server = make_server(cfg.db_path("MINI"), paper, "127.0.0.1", 0, None, None, cfg.vault_path("MINI").name,
+                         web_actions(cfg, "MINI"))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 
-    def post(payload, headers=None):
-        req = urllib.request.Request(base + "/api/note", data=json.dumps(payload).encode(),
+    def post(payload, headers=None, route="note"):
+        req = urllib.request.Request(base + "/api/" + route, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json", **(headers or {})})
         return json.loads(urllib.request.urlopen(req).read())
 
@@ -146,9 +147,26 @@ def test_note_saved_through_page_reaches_vault(cfg):
             post({"id": sec["id"], "body": "evil"}, {"Origin": "https://evil.example"}); raise AssertionError("expected 403")
         except urllib.error.HTTPError as e:
             assert e.code == 403
+        # flags and links
+        assert post({"id": para["id"], "flag": "weak"}, route="flag")["status"] == "applied"
+        assert post({"id": para["id"], "flag": "sparkly"}, route="flag")["status"] == "rejected"
+        assert post({"src": para["id"], "dst": sec["id"], "label": "needs this  definition"}, route="link")["status"] == "applied"
+        assert post({"src": para["id"], "dst": para["id"]}, route="link")["status"] == "rejected"
+        g = json.loads(urllib.request.urlopen(base + "/api/graph").read())
+        assert [n["flag"] for n in g["nodes"] if n["id"] == para["id"]] == ["weak"]
+        assert [(k["src"], k["dst"], k["label"]) for k in g["links"]] == [(para["id"], sec["id"], "needs this definition")]
+        marks = (cfg.vault_path("MINI") / "reports/marks.md").read_text()
+        assert "weak" in marks and "needs this definition" in marks
+        assert post({"id": g["links"][0]["id"]}, route="unlink")["status"] == "applied"
+        assert post({"id": para["id"], "flag": None}, route="flag")["status"] == "applied"
+        g = json.loads(urllib.request.urlopen(base + "/api/graph").read())
+        assert g["links"] == [] and all(n["flag"] is None for n in g["nodes"])
         conn = connect(cfg.db_path("MINI"))
-        assert conn.execute("SELECT count(*) FROM events WHERE surface='web'").fetchone()[0] == 3
+        assert conn.execute("SELECT count(*) FROM events WHERE surface='web'").fetchone()[0] == 9
         conn.close()
+        # references: bib entries joined with where they are cited
+        refs = json.loads(urllib.request.urlopen(base + "/api/refs").read())["refs"]
+        assert set(refs) == {"kim2020", "fisher1936"} and not refs["kim2020"]["in_bib"]   # no mirror, so no .bib
     finally:
         server.shutdown(); server.server_close()
 
@@ -169,3 +187,26 @@ def test_read_only_server_refuses_notes(tmp_path, synced, paper):
             assert e.code == 404
     finally:
         server.shutdown(); server.server_close()
+
+
+def test_references_data(cfg):
+    from papergraph.db import connect
+    from papergraph.gitmirror import Mirror
+    from papergraph.serve import references_data
+    from papergraph.sync import sync_paper
+    sync_paper(cfg, "MINI")
+    conn = connect(cfg.db_path("MINI"))
+    refs = references_data(conn, cfg.papers["MINI"], Mirror(cfg.mirror_path("MINI")), None)["refs"]
+    conn.close()
+    assert set(refs) == {"kim2020", "fisher1936", "unused2001"}
+    assert len(refs["kim2020"]["contexts"]) == 2 and refs["unused2001"]["contexts"] == []
+    assert {c["section"] for c in refs["kim2020"]["contexts"]} == {"Introduction", "Methods"}
+    assert refs["fisher1936"]["in_bib"] and not refs["fisher1936"]["zotero"]
+
+
+def test_parse_bib_and_authors():
+    from papergraph.literature import parse_bib, short_authors
+    bib = parse_bib('% c\n@article{a1,\n title = {{GROMACS}: {High} speed},\n author = {Abraham, Mark and P{\\\'a}ll, S. and Lindahl, Erik},\n year = 2015,\n doi = {10.1/x_y}\n}\n@string{x = "y"}\n@book{b2, title = "Two", author = "Ann Lee"}')
+    assert set(bib) == {"a1", "b2"} and bib["a1"]["title"] == "GROMACS: High speed" and bib["a1"]["year"] == "2015"
+    assert bib["a1"]["doi"] == "10.1/x_y" and short_authors(bib["a1"]["author"]) == "Abraham et al."
+    assert short_authors(bib["b2"]["author"]) == "Lee" and short_authors("") == ""

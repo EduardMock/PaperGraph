@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from papergraph.db import next_id
 from papergraph.gitmirror import CommitInfo
 from papergraph.store import apply_snapshot
 from papergraph.texparse import ParsedDoc
@@ -15,6 +16,7 @@ from papergraph.textnorm import text_hash
 
 STALE_MARKER = "\n\n<!-- papergraph: an older edit of this note follows -->\n\n"
 MODES = ("observe", "suggest", "live")
+FLAGS = ("key", "weak", "unclear", "cite", "cut", "move", "done")   # the user's own marks on a unit
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,24 @@ class SetWordTarget:
 class SetSectionMode:
     section_id: str
     mode: str  # observe | suggest | live
+
+
+@dataclass(frozen=True)
+class SetFlag:
+    owner_id: str
+    flag: str | None  # one of FLAGS; None clears
+
+
+@dataclass(frozen=True)
+class AddLink:
+    src: str
+    dst: str
+    label: str
+
+
+@dataclass(frozen=True)
+class RemoveLink:
+    link_id: str
 
 
 @dataclass(frozen=True)
@@ -110,6 +130,43 @@ def _set_section_mode(conn: sqlite3.Connection, cmd: SetSectionMode, seq: int) -
     return _upsert_setting(conn, cmd.section_id, "mode", cmd.mode)
 
 
+def _is_unit(conn: sqlite3.Connection, uid: str) -> bool:
+    return conn.execute("SELECT 1 FROM units WHERE id=?", (uid,)).fetchone() is not None
+
+
+def _set_flag(conn: sqlite3.Connection, cmd: SetFlag, seq: int) -> tuple[str, str | None]:
+    if cmd.flag is not None and cmd.flag not in FLAGS:
+        return "rejected", f"invalid flag {cmd.flag!r}"
+    if not _is_unit(conn, cmd.owner_id):
+        return "rejected", "unknown unit"
+    row = conn.execute("SELECT flag FROM flags WHERE owner_id=?", (cmd.owner_id,)).fetchone()
+    if (row["flag"] if row else None) == cmd.flag:
+        return "noop", None
+    if cmd.flag is None:
+        conn.execute("DELETE FROM flags WHERE owner_id=?", (cmd.owner_id,))
+    else:
+        conn.execute("INSERT INTO flags(owner_id, flag, updated_seq) VALUES(?,?,?) ON CONFLICT(owner_id) "
+                     "DO UPDATE SET flag=excluded.flag, updated_seq=excluded.updated_seq", (cmd.owner_id, cmd.flag, seq))
+    return "applied", None
+
+
+def _add_link(conn: sqlite3.Connection, cmd: AddLink, seq: int) -> tuple[str, str | None]:
+    if cmd.src == cmd.dst or not _is_unit(conn, cmd.src) or not _is_unit(conn, cmd.dst):
+        return "rejected", "a link needs two different known units"
+    label = " ".join(cmd.label.split())[:200]
+    if conn.execute("SELECT 1 FROM user_links WHERE src=? AND dst=? AND label=?", (cmd.src, cmd.dst, label)).fetchone():
+        return "noop", None
+    conn.execute("INSERT INTO user_links(id, src, dst, label, created_seq) VALUES(?,?,?,?,?)",
+                 (next_id(conn, "l"), cmd.src, cmd.dst, label, seq))
+    return "applied", None
+
+
+def _remove_link(conn: sqlite3.Connection, cmd: RemoveLink, seq: int) -> tuple[str, str | None]:
+    if conn.execute("DELETE FROM user_links WHERE id=?", (cmd.link_id,)).rowcount == 0:
+        return "rejected", "unknown link"
+    return "applied", None
+
+
 def _sync_snapshot(conn: sqlite3.Connection, cmd: SyncSnapshot, seq: int) -> tuple[str, str | None]:
     if conn.execute("SELECT 1 FROM snapshots WHERE sha=?", (cmd.commit.sha,)).fetchone():
         return "noop", "known sha"
@@ -123,6 +180,9 @@ HANDLERS: dict[type, Handler] = {
     SetWordTarget: _set_word_target,
     SetSectionMode: _set_section_mode,
     SyncSnapshot: _sync_snapshot,
+    SetFlag: _set_flag,
+    AddLink: _add_link,
+    RemoveLink: _remove_link,
 }
 
 # Event payload per command type; the default is dataclasses.asdict. Never paper text.

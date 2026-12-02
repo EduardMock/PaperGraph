@@ -53,3 +53,15 @@ micromamba run -n papergraph pytest -m acceptance -v   # real paper; skips witho
 
 `export_fixture.py` fetches through the mirror and exports the tree into `state/fixtures/<KEY>/<sha>/`; the
 acceptance tests copy it into a throwaway git remote under a temp dir and never touch the real vault.
+
+## Viewer
+
+`papergraph serve KEY` (default port 8770, bound to 127.0.0.1) serves the interactive page; `scripts/papergraph-app.sh`
+keeps it and Tailscale running. Three views: **Map** (sections, paragraphs, figures and their links), **Balance**
+(words per section, and which section uses which figure) and **References** (every entry of `references.bib` with
+where it is cited, its Zotero item and, when the PDF is in the ZotPilot index, a passage search).
+
+From the page you can write notes on sections and figures, flag any item (keys `1`–`7`), and link two items
+(`L` or shift-click). All of it goes through the command layer into SQLite and the vault (`reports/marks.md`).
+`--read-only` turns editing off. Zotero and the ZotPilot index are only read; set `zotero_dir` and
+`zotpilot_chroma` in `config.toml`.

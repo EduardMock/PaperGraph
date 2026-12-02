@@ -14,7 +14,8 @@ from papergraph.config import Config, PaperConfig
 from papergraph.db import connect
 from papergraph.gitmirror import Mirror
 from papergraph.lint import bind_units, lint_docs, record_findings
-from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats
+from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats, refresh_text
+from papergraph.textnorm import TEXT_VERSION
 from papergraph.texitems import parse_bib_keys
 from papergraph.texparse import parse_tex
 from papergraph.vault.render import render_vault
@@ -75,8 +76,17 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
     snapshot_id = current_snapshot(conn)["id"]
     conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (LINTED_KEY, str(snapshot_id)))
-    record_findings(conn, snapshot_id, bind_units(conn, findings))  # commits the meta row with the findings
+    if not applied and _text_stale(conn):   # same paper, newer text rules: refresh the derived plain text
+        refresh_text(conn, docs)
+    conn.execute("INSERT INTO meta(key, value) VALUES('text_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (TEXT_VERSION,))
+    record_findings(conn, snapshot_id, bind_units(conn, findings))  # commits the meta rows with the findings
     return last_stats(conn) if applied else None
+
+
+def _text_stale(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("SELECT value FROM meta WHERE key='text_version'").fetchone()
+    return row is None or row[0] != TEXT_VERSION
 
 
 def _linted(conn: sqlite3.Connection, snap: sqlite3.Row) -> bool:
@@ -127,7 +137,7 @@ def _sync_locked(cfg: Config, paper: PaperConfig, force: bool, fetch: bool) -> S
             snap = current_snapshot(conn)
             new_sha = force or snap is None or snap["sha"] != sha
             stats = None
-            if new_sha or not _linted(conn, snap):
+            if new_sha or not _linted(conn, snap) or _text_stale(conn):
                 stats = _snapshot(conn, mirror, paper, who, store=new_sha)
             changed = stats is not None
             _apply_settings(conn, paper, who)
@@ -148,12 +158,11 @@ def _sync_locked(cfg: Config, paper: PaperConfig, force: bool, fetch: bool) -> S
     return SyncReport(key, sha, changed, stats, findings_open, write)
 
 
-def edit_note(cfg: Config, key: str, owner_id: str, body: str, base_hash: str | None,
-              wait: float = 20.0) -> tuple[str, str | None]:
-    """Store a note typed in the viewer and bring the vault file in step, under the sync lock.
+def web_command(cfg: Config, key: str, cmd: object, wait: float = 20.0) -> tuple[str, str | None]:
+    """Run one command from the viewer and bring the vault in step, under the sync lock.
 
     Vault edits are ingested first, so a note changed in Obsidian meanwhile is never overwritten:
-    with a stale `base_hash` both texts are kept. Returns the command's (status, reason)."""
+    with a stale base both texts are kept. Returns the command's (status, reason)."""
     paper = cfg.papers[key]
     lock = cfg.lock_path(key)
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -169,17 +178,27 @@ def edit_note(cfg: Config, key: str, owner_id: str, body: str, base_hash: str | 
                 time.sleep(0.2)
         conn = connect(cfg.db_path(key))
         try:
-            unit = conn.execute("SELECT kind FROM units WHERE id = ?", (owner_id,)).fetchone()
-            if unit is None or unit["kind"] not in ("section", "figure", "table"):
-                raise ValueError(f"notes belong to sections, figures and tables; {owner_id!r} is none of these")
             who, vault = actor(), cfg.vault_path(key)
             apply_user_edits(conn, vault, main=paper.main, actor=who)
-            res = execute(conn, SetNote(owner_id, body.strip(), base_hash), who, "web")
-            write_vault(conn, vault, render_vault(conn, paper), main=paper.main)
-            commit_vault(vault, cfg.vault_git_path(key), f"papergraph: {key}: note {owner_id}")
+            res = execute(conn, cmd, who, "web")
+            if res.status == "applied":
+                write_vault(conn, vault, render_vault(conn, paper), main=paper.main)
+                commit_vault(vault, cfg.vault_git_path(key), f"papergraph: {key}: {type(cmd).__name__}")
         finally:
             conn.close()
     return res.status, res.reason
+
+
+def edit_note(cfg: Config, key: str, owner_id: str, body: str, base_hash: str | None) -> tuple[str, str | None]:
+    """Store a note typed in the viewer; notes belong to the units that have a vault note."""
+    conn = connect(cfg.db_path(key))
+    try:
+        unit = conn.execute("SELECT kind FROM units WHERE id = ?", (owner_id,)).fetchone()
+    finally:
+        conn.close()
+    if unit is None or unit["kind"] not in ("section", "figure", "table"):
+        raise ValueError(f"notes belong to sections, figures and tables; {owner_id!r} is none of these")
+    return web_command(cfg, key, SetNote(owner_id, body.strip(), base_hash))
 
 
 def _record_run(conn: sqlite3.Connection, started: str, sha: str | None, files_written: int | None, status: str) -> None:
