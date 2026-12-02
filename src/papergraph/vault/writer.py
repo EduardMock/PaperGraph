@@ -7,6 +7,7 @@ the content after `\\r\\n` -> `\\n` normalisation.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import subprocess
@@ -184,6 +185,27 @@ def _run(args: list[str], check: bool = True) -> subprocess.CompletedProcess:
 
 def _git(git_dir: Path, vault: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     return _run(["git", *GIT_IDENTITY, f"--git-dir={git_dir}", f"--work-tree={vault}", *args], check)
+
+
+# Colours of Obsidian's graph view, written once so a freshly opened vault reads like the app:
+# the user's flags first (the first matching group wins), then the kinds of note.
+_GRAPH_GROUPS = (("tag:#flag/key", 0xB98300), ("tag:#flag/weak", 0xD2452E), ("tag:#flag/unclear", 0xC2681B),
+                 ("tag:#flag/cite", 0x7A52C7), ("tag:#flag/cut", 0x7D7B76), ("tag:#flag/move", 0x2F6FD0),
+                 ("tag:#flag/done", 0x2A8F66), ("path:notes", 0xE4572E), ("path:figures", 0x1C8566),
+                 ("path:sections", 0x8C877B), ("path:reports", 0x4A4A4A))
+
+
+def ensure_obsidian_config(vault: Path) -> bool:
+    """Create `.obsidian/graph.json` when the vault has no `.obsidian` folder yet. After that the
+    folder belongs to Obsidian and the user: it is never read or written again. True when created."""
+    conf = Path(vault) / ".obsidian"
+    if conf.exists():
+        return False
+    conf.mkdir(parents=True)
+    graph = {"colorGroups": [{"query": q, "color": {"a": 1, "rgb": rgb}} for q, rgb in _GRAPH_GROUPS],
+             "showTags": False, "showAttachments": False, "hideUnresolved": True, "showOrphans": True}
+    (conf / "graph.json").write_text(json.dumps(graph, indent=2) + "\n", encoding="utf-8")
+    return True
 
 
 def commit_vault(vault: Path, git_dir: Path, message: str) -> str | None:

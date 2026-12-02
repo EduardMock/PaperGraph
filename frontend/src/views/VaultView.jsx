@@ -55,7 +55,8 @@ function Tree({ files, current, open, q, order }) {
 }
 
 export default function VaultView() {
-  const { G, vault, route, go, version, q, act, loadVault } = useApp();
+  const { G, vault, route, go, version, q, act, loadVault, obsidian, setObsidian } = useApp();
+  const remote = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);   // the browser is not on the server
   const [note, setNote] = useState(null);
   const [missing, setMissing] = useState(false);
   const [draft, setDraft] = useState(null);           // {path, content, base} while editing one of the user's notes
@@ -111,6 +112,25 @@ export default function VaultView() {
           {G.editable && <button className="ghost small" onClick={create} title={`New note in ${vault.own_dir}/`}><Icon name="plus" size={14} /> New note</button>}
         </div>
         <Tree files={files} current={path} open={open} q={q} order={order} />
+        {G.vault_path && (
+          <details className="setup">
+            <summary>Opening this vault in Obsidian</summary>
+            <p>Obsidian follows a link only into a vault it has opened before, and the folder must be on the same device as Obsidian.</p>
+            <p><b>On the server:</b> in Obsidian open the vault list, choose <b>Open folder as vault</b> and pick</p>
+            <code>{G.vault_path}</code>
+            {remote && (
+              <>
+                <p><b>On this device:</b> the folder is not here. Mount it from the server, then open the mounted folder as a vault:</p>
+                <code>mkdir -p ~/{G.vault} && sshfs {location.hostname}:{G.vault_path} ~/{G.vault}</code>
+              </>
+            )}
+            <div className="actions">
+              <button className="ghost small" onClick={() => navigator.clipboard?.writeText(remote ? `mkdir -p ~/${G.vault} && sshfs ${location.hostname}:${G.vault_path} ~/${G.vault}` : G.vault_path)}>Copy</button>
+              <a className="ghost small" href="obsidian://choose-vault">Vault list</a>
+            </div>
+            <label className="check"><input type="checkbox" checked={obsidian} onChange={(e) => setObsidian(e.target.checked)} /> Show Obsidian buttons on this device</label>
+          </details>
+        )}
       </div>
 
       <article className="notepane">
@@ -119,7 +139,7 @@ export default function VaultView() {
           <span className={cls("kind", meta?.own || isNew ? "own" : "gen")}>{meta?.own || isNew ? "your note" : "generated from the paper"}</span>
           <div className="grow" />
           {meta?.owner && <button className="ghost small" onClick={() => go("map", meta.owner)}><Icon name="map" size={14} /> Show on map</button>}
-          {G.vault && !isNew && <a className="ghost small" href={obsidianUri(G.vault, path)}><Icon name="external" size={14} /> Obsidian</a>}
+          {G.vault && obsidian && !isNew && <a className="ghost small" href={obsidianUri(G.vault, path)}><Icon name="external" size={14} /> Obsidian</a>}
           {G.editable && meta?.own && !editing && note && (
             <button className="primary small" onClick={() => setDraft({ path, content: note.content, base: note.sha })}>Edit</button>
           )}

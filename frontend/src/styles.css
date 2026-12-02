@@ -186,6 +186,8 @@ code { font: 12px var(--mono); background: var(--sunk); padding: 1px 4px; border
 .grouphead { font: 500 17px var(--serif); padding-bottom: 6px; border-bottom: 1px solid var(--line-strong); }
 .grouphead span { font: 12px var(--mono); color: var(--ink-3); margin-left: 6px; }
 .grouphead.err { color: var(--err); }
+.grouphead.inlist { margin: 26px 20px 0; }
+.row.faded .rowtitle { color: var(--ink-2); }
 .rows { list-style: none; margin: 0; padding: 0; }
 .row { display: flex; gap: 12px; align-items: baseline; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .row:hover { background: var(--surface); }
@@ -211,6 +213,11 @@ button.folderhead:hover { background: var(--sunk); }
 .file { display: flex; width: 100%; padding: 4px 8px 4px 26px; border: 0; background: none; text-align: left; border-radius: 6px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file:hover { background: var(--sunk); color: var(--ink); }
 .file.on { background: var(--accent-soft); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); font-weight: 500; }
+.setup { margin: 0 12px 30px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; color: var(--ink-2); }
+.setup summary { cursor: pointer; color: var(--ink); font-weight: 500; }
+.setup p { margin: 8px 0; } .setup code { display: block; padding: 6px 8px; overflow-wrap: anywhere; font-size: 11px; }
+.setup .actions { flex-wrap: wrap; }
+.check { display: flex; gap: 6px; align-items: center; margin-top: 10px; cursor: pointer; }
 .notepane { padding: 0 40px 100px; max-width: 860px; min-width: 0; }
 .notepane.wide { max-width: none; padding: 0 0 60px; }
 .notebar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 0; margin-bottom: 8px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 2; }

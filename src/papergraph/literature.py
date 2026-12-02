@@ -72,7 +72,6 @@ class Library:
                  attachments: Path | None = None):
         self.zotero_dir = Path(zotero_dir) if zotero_dir else None
         self.attachments = Path(attachments) if attachments else None   # base of linked files
-        self._catalog: tuple[float, dict] | None = None
         self.zotero = Path(zotero_dir) / "zotero.sqlite" if zotero_dir else None
         self.bbt = Path(zotero_dir) / "better-bibtex.sqlite" if zotero_dir else None
         self.chroma = Path(chroma) / "chroma.sqlite3" if chroma else None
@@ -175,7 +174,7 @@ class Library:
         scored.sort(key=lambda x: -x["score"])
         return scored[:limit]
 
-    # ---------------------------------------------------------------- browsing the whole library
+    # ---------------------------------------------------------------- one item in full
 
     def _citation_keys(self, z: sqlite3.Connection) -> dict[int, str]:
         keys = {r["id"]: r["ck"] for r in z.execute(
@@ -191,78 +190,6 @@ class Library:
             finally:
                 b.close()
         return keys
-
-    def catalog(self) -> dict:
-        """Every regular item of the library with what a list needs, plus the collection tree.
-        Cached until zotero.sqlite changes."""
-        if self.zotero is None or not self.zotero.is_file():
-            return {"available": False, "items": [], "collections": []}
-        mtime = self.zotero.stat().st_mtime
-        if self._catalog is not None and self._catalog[0] == mtime:
-            return self._catalog[1]
-        z = self._open(self.zotero)
-        if z is None:
-            return {"available": False, "items": [], "collections": []}
-        try:
-            libs = {r["libraryID"]: r["name"] for r in z.execute("SELECT libraryID, name FROM groups")}
-            items = {r["itemID"]: {"key": r["key"], "type": r["typeName"], "added": (r["dateAdded"] or "")[:10],
-                                   "library": libs.get(r["libraryID"], "My Library"), "title": "", "year": "",
-                                   "venue": "", "creators": [], "collections": [], "tags": [], "has_pdf": False,
-                                   "citekey": ""}
-                     for r in z.execute(
-                         "SELECT i.itemID, i.key, i.libraryID, i.dateAdded, t.typeName FROM items i "
-                         "JOIN itemTypes t ON t.itemTypeID=i.itemTypeID "
-                         "WHERE t.typeName NOT IN ('attachment','note','annotation') "
-                         "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)")}
-            for r in z.execute(
-                    "SELECT d.itemID, f.fieldName, v.value FROM itemData d JOIN itemDataValues v ON v.valueID=d.valueID "
-                    "JOIN fields f ON f.fieldID=d.fieldID WHERE f.fieldName IN "
-                    "('title','date','publicationTitle','bookTitle','publisher','repository','websiteTitle')"):
-                it = items.get(r["itemID"])
-                if it is None:
-                    continue
-                if r["fieldName"] == "title":
-                    it["title"] = r["value"]
-                elif r["fieldName"] == "date":
-                    m = re.search(r"\d{4}", r["value"] or "")
-                    it["year"] = m.group(0) if m else ""
-                elif not it["venue"] or r["fieldName"] == "publicationTitle":
-                    it["venue"] = r["value"]
-            for r in z.execute("SELECT ic.itemID, c.lastName, c.firstName FROM itemCreators ic "
-                               "JOIN creators c ON c.creatorID=ic.creatorID ORDER BY ic.itemID, ic.orderIndex"):
-                if r["itemID"] in items:
-                    items[r["itemID"]]["creators"].append(r["lastName"] or r["firstName"] or "")
-            for r in z.execute("SELECT itemID, collectionID FROM collectionItems"):
-                if r["itemID"] in items:
-                    items[r["itemID"]]["collections"].append(r["collectionID"])
-            for r in z.execute("SELECT it.itemID, t.name FROM itemTags it JOIN tags t ON t.tagID=it.tagID"):
-                if r["itemID"] in items:
-                    items[r["itemID"]]["tags"].append(r["name"])
-            for r in z.execute("SELECT DISTINCT parentItemID AS id FROM itemAttachments "
-                               "WHERE contentType='application/pdf' AND parentItemID IS NOT NULL"):
-                if r["id"] in items:
-                    items[r["id"]]["has_pdf"] = True
-            for item_id, ck in self._citation_keys(z).items():
-                if item_id in items:
-                    items[item_id]["citekey"] = ck
-            collections = [{"id": r["collectionID"], "name": r["collectionName"], "parent": r["parentCollectionID"],
-                            "library": libs.get(r["libraryID"], "My Library")}
-                           for r in z.execute("SELECT collectionID, collectionName, parentCollectionID, libraryID "
-                                              "FROM collections ORDER BY collectionName COLLATE NOCASE")]
-        except sqlite3.Error:
-            return {"available": False, "items": [], "collections": []}
-        finally:
-            z.close()
-        indexed = self.indexed()
-        out = sorted(items.values(), key=lambda it: (it["creators"][:1] or ["~"], it["year"], it["title"]))
-        for it in out:
-            it["indexed"] = bool(it["citekey"]) and it["citekey"] in indexed
-            it["authors"] = (it["creators"][0] if len(it["creators"]) == 1 else
-                             f"{it['creators'][0]} and {it['creators'][1]}" if len(it["creators"]) == 2 else
-                             f"{it['creators'][0]} et al." if it["creators"] else "")
-        data = {"available": True, "items": out, "collections": collections}
-        self._catalog = (mtime, data)
-        return data
 
     def item(self, key: str) -> dict | None:
         """Everything about one item: fields, abstract, notes, the user's PDF annotations, attachments."""

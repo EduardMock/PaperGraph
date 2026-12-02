@@ -20,7 +20,7 @@ from papergraph.texitems import parse_bib_keys
 from papergraph.texparse import parse_tex
 from papergraph.vault.render import NOTE_KINDS, render_vault
 from papergraph.vaultview import save_own_note
-from papergraph.vault.writer import WriteReport, apply_user_edits, commit_vault, write_vault
+from papergraph.vault.writer import WriteReport, apply_user_edits, commit_vault, ensure_obsidian_config, write_vault
 
 BIB_FILE = "references.bib"
 LINTED_KEY = "linted_snapshot"
@@ -143,6 +143,7 @@ def _sync_locked(cfg: Config, paper: PaperConfig, force: bool, fetch: bool) -> S
             changed = stats is not None
             _apply_settings(conn, paper, who)
             write = write_vault(conn, vault, render_vault(conn, paper), main=paper.main)
+            ensure_obsidian_config(vault)
             commit_vault(vault, cfg.vault_git_path(key), f"papergraph: {key}: {sha}")
             findings_open = conn.execute("SELECT count(*) FROM findings WHERE status='open'").fetchone()[0]
         except BaseException:

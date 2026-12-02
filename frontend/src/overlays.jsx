@@ -72,7 +72,7 @@ export function Reader({ attKey, title, zotero, onClose }) {
 
 /** Jump to anything: a view, a section, a paragraph, a figure, a reference, a note, a library item. */
 export function Palette({ views, onClose }) {
-  const { G, refs, vault, zotero, go } = useApp();
+  const { G, refs, vault, go } = useApp();
   const [text, setText] = useState("");
   const [at, setAt] = useState(0);
   const input = useRef(null);
@@ -82,9 +82,8 @@ export function Palette({ views, onClose }) {
     for (const n of G.nodes) items.push({ kind: n.kind, label: nodeName(n), sub: `${n.file}:${n.line ?? ""}${n.label ? " · " + n.label : ""}`, hay: `${n.title} ${n.label || ""} ${n.id}`, run: () => go("map", n.id) });
     for (const r of Object.values(refs || {})) items.push({ kind: "reference", label: `${r.authors || "?"} ${r.year} — ${r.title}`, sub: r.key, hay: `${r.key} ${r.title} ${r.author}`, run: () => go("refs", r.key) });
     for (const f of vault?.files || []) if (!f.owner) items.push({ kind: "note", label: f.title, sub: f.path, hay: `${f.title} ${f.path}`, run: () => go("vault", f.path) });
-    for (const it of zotero?.items || []) items.push({ kind: "library", label: `${it.authors || "—"} ${it.year} — ${it.title}`, sub: it.citekey || it.venue, hay: `${it.title} ${it.creators.join(" ")} ${it.citekey}`, run: () => go("library", it.key) });
     return items;
-  }, [G, refs, vault, zotero, views, go]);
+  }, [G, refs, vault, views, go]);
   const hits = useMemo(() => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return all.slice(0, 12);
@@ -101,7 +100,7 @@ export function Palette({ views, onClose }) {
     <div className="scrim top" onClick={onClose}>
       <div className="palette" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Jump to">
         <label className="search big"><Icon name="search" size={18} />
-          <input ref={input} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} placeholder="Jump to a section, paragraph, figure, reference, note…" />
+          <input ref={input} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} placeholder="Jump to a section, paragraph, figure, reference or note…" />
         </label>
         <ul>
           {hits.map((it, i) => (

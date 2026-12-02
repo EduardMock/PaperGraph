@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "./App.jsx";
 import { api, fileUrl, imageUrl } from "./api.js";
-import { FLAGS, cls, isFloat, nodeName, obsidianUri, plural } from "./lib.js";
+import { FLAGS, cls, isFloat, nodeName, obsidianUri } from "./lib.js";
 import { Icon } from "./icons.jsx";
 import { DataTable } from "./overlays.jsx";
 import { Badges } from "./views/ReferencesView.jsx";
@@ -130,7 +130,7 @@ function Overview() {
         <p className="keys">
           <kbd>/</kbd> filter · <kbd>Ctrl K</kbd> jump · <kbd>j</kbd> <kbd>k</kbd> next, previous<br />
           <kbd>1</kbd>–<kbd>7</kbd> flag · <kbd>0</kbd> clear · <kbd>L</kbd> link, or shift-click<br />
-          <kbd>m</kbd> <kbd>b</kbd> <kbd>r</kbd> <kbd>v</kbd> <kbd>z</kbd> views · <kbd>Esc</kbd> back
+          <kbd>m</kbd> <kbd>b</kbd> <kbd>r</kbd> <kbd>v</kbd> views · <kbd>Esc</kbd> back
         </p>
       </Block>
     </div>
@@ -167,7 +167,7 @@ function NoteEditor({ n }) {
 }
 
 function UnitPanel({ id }) {
-  const { G, ix, go, route, act, setFlag, setLinkFrom, setOverlay } = useApp();
+  const { G, ix, go, route, act, setFlag, setLinkFrom, setOverlay, obsidian } = useApp();
   const n = ix.byId.get(id);
   const [extra, setExtra] = useState(null);
   useEffect(() => {
@@ -257,126 +257,69 @@ function UnitPanel({ id }) {
       {n.path && (
         <div className="actions">
           <button className="ghost small" onClick={() => go("vault", n.path)}><Icon name="vault" size={14} /> Open its note</button>
-          {G.vault && <a className="ghost small" href={obsidianUri(G.vault, n.path)}><Icon name="external" size={14} /> Obsidian</a>}
+          {G.vault && obsidian && <a className="ghost small" href={obsidianUri(G.vault, n.path)}><Icon name="external" size={14} /> Obsidian</a>}
         </div>
       )}
     </div>
   );
 }
 
-// ---------------------------------------------------------------- one reference (from the paper's .bib)
-function pdfKey(uri) { return uri ? uri.split("/").pop() : null; }
-
+// ---------------------------------------------------------------- one reference
+// The .bib entry and where it is cited; when the paper is in Zotero on this server, also its
+// abstract, the user's highlights and notes, and its PDF.
 function RefPanel({ refKey }) {
   const { refs, go, setOverlay } = useApp();
+  const r = refs ? refs[refKey] : null;
   const [support, setSupport] = useState(null);
+  const [zot, setZot] = useState(null);
+  const zkey = r?.zotero_key || null;
+  useEffect(() => {
+    let live = true;
+    setZot(null);
+    if (zkey) api.zoteroItem(zkey).then((d) => live && setZot(d)).catch(() => {});
+    return () => { live = false; };
+  }, [zkey]);
+  const back = <button className="back" onClick={() => go("refs", null)}><Icon name="back" size={15} /> Overview</button>;
   if (!refs) return <div className="panel"><p className="empty">Loading…</p></div>;
-  const r = refs[refKey];
-  if (!r) return <div className="panel"><button className="back" onClick={() => go("refs", null)}><Icon name="back" size={15} /> Overview</button><p className="empty">No reference with the key <span className="mono">{refKey}</span>.</p></div>;
+  if (!r) return <div className="panel">{back}<p className="empty">No reference with the key <span className="mono">{refKey}</span>.</p></div>;
   const link = r.doi ? `https://doi.org/${r.doi}` : r.url;
   const first = r.contexts.find((c) => c.sentence)?.sentence || "";
+  const pdfs = (zot?.attachments || []).filter((a) => a.type === "application/pdf");
+  const here = pdfs.filter((a) => a.available);
   return (
     <div className="panel">
-      <button className="back" onClick={() => go("refs", null)}><Icon name="back" size={15} /> Overview</button>
+      {back}
       <p className="kicker">reference{r.type ? ` · ${r.type}` : ""}</p>
       <h2 className="paneltitle serif">{r.title || r.key}</h2>
       <p className="metaline">{r.author || r.authors}{r.venue ? ` · ${r.venue}` : ""}{r.year ? ` · ${r.year}` : ""}</p>
       <p className="metaline mono">{r.key} <Badges r={r} /></p>
       <div className="actions wrap">
-        {r.has_pdf && pdfKey(r.pdf_uri) && <button className="primary small" onClick={() => setOverlay({ type: "reader", attKey: pdfKey(r.pdf_uri), title: r.title, zotero: r.pdf_uri })}><Icon name="pdf" size={14} /> Read here</button>}
-        {r.zotero_key && <button className="ghost small" onClick={() => go("library", r.zotero_key)}><Icon name="library" size={14} /> In library</button>}
+        {here.map((a) => (
+          <button key={a.key} className="primary small" onClick={() => setOverlay({ type: "reader", attKey: a.key, title: r.title, zotero: a.uri })}><Icon name="pdf" size={14} /> Read here</button>
+        ))}
+        {here.map((a) => <a key={a.key} className="ghost small" href={fileUrl(a.key)} target="_blank" rel="noopener"><Icon name="external" size={14} /> PDF in new tab</a>)}
         {r.uri && <a className="ghost small" href={r.uri}><Icon name="external" size={14} /> Zotero</a>}
         {link && <a className="ghost small" href={link} target="_blank" rel="noopener"><Icon name="external" size={14} /> DOI</a>}
       </div>
       {!r.in_bib && <p className="warnline"><i className="dot error" /> Cited, but there is no entry for this key in references.bib.</p>}
       {!r.zotero && <p className="hint">Not in the Zotero library on this server, so there is no abstract, PDF or highlight for it here.</p>}
+      {zot && pdfs.length > 0 && here.length === 0 && <p className="hint">A PDF is attached in Zotero, but its file is not on this server.</p>}
 
       <Block title="Cited in" count={r.contexts.length}><Contexts contexts={r.contexts} onSupport={r.indexed ? setSupport : null} /></Block>
-      {r.indexed ? <Passages key={support || first} citekey={r.key} initial={support || first} />
-        : <Block title="Inside this paper"><p className="empty">Its text is not in the ZotPilot index, so passages cannot be searched.</p></Block>}
-      {r.abstract && <Block title="Abstract"><p className="serif body">{r.abstract}</p></Block>}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- one Zotero item
-const FIELD_LABEL = { publicationTitle: "Journal", date: "Date", DOI: "DOI", url: "URL", volume: "Volume", issue: "Issue", pages: "Pages",
-  publisher: "Publisher", bookTitle: "Book", repository: "Repository", archiveID: "Archive ID", ISSN: "ISSN", ISBN: "ISBN", language: "Language" };
-
-function ZoteroPanel({ itemKey }) {
-  const { refs, go, setOverlay } = useApp();
-  const [it, setIt] = useState(null);
-  const [failed, setFailed] = useState(false);
-  const [support, setSupport] = useState(null);
-  useEffect(() => {
-    let live = true;
-    setIt(null); setFailed(false);
-    api.zoteroItem(itemKey).then((d) => live && setIt(d)).catch(() => live && setFailed(true));
-    return () => { live = false; };
-  }, [itemKey]);
-  const back = <button className="back" onClick={() => go("library", null)}><Icon name="back" size={15} /> Library</button>;
-  if (failed) return <div className="panel">{back}<p className="empty">This item is not in the library on this server.</p></div>;
-  if (!it) return <div className="panel">{back}<p className="empty">Loading…</p></div>;
-  const ref = refs && it.citekey ? refs[it.citekey] : null;
-  const pdfs = it.attachments.filter((a) => a.type === "application/pdf");
-  const first = ref?.contexts.find((c) => c.sentence)?.sentence || "";
-  return (
-    <div className="panel">
-      {back}
-      <p className="kicker">{it.type}</p>
-      <h2 className="paneltitle serif">{it.title || "(untitled)"}</h2>
-      <p className="metaline">{it.creators.join(", ")}</p>
-      {it.citekey && <p className="metaline mono">{it.citekey}</p>}
-      <div className="actions wrap">
-        {pdfs.filter((a) => a.available).map((a) => (
-          <button key={a.key} className="primary small" onClick={() => setOverlay({ type: "reader", attKey: a.key, title: it.title, zotero: a.uri })}><Icon name="pdf" size={14} /> Read here</button>
-        ))}
-        {pdfs.filter((a) => a.available).map((a) => <a key={a.key} className="ghost small" href={fileUrl(a.key)} target="_blank" rel="noopener"><Icon name="external" size={14} /> PDF in new tab</a>)}
-        <a className="ghost small" href={it.uri}><Icon name="external" size={14} /> Zotero</a>
-        {it.fields.DOI && <a className="ghost small" href={`https://doi.org/${it.fields.DOI}`} target="_blank" rel="noopener"><Icon name="external" size={14} /> DOI</a>}
-        {ref && <button className="ghost small" onClick={() => go("refs", it.citekey)}><Icon name="refs" size={14} /> As reference</button>}
-      </div>
-      {pdfs.length > 0 && !pdfs.some((a) => a.available) && <p className="hint">The PDF is attached in Zotero, but its file is not on this server.</p>}
-
-      {ref && <Block title="Cited in this paper" count={ref.contexts.length}><Contexts contexts={ref.contexts} onSupport={it.indexed ? setSupport : null} /></Block>}
-      {it.annotations.length > 0 && (
-        <Block title="Your highlights" count={it.annotations.length}>
-          {it.annotations.map((a, i) => (
+      {zot && zot.annotations.length > 0 && (
+        <Block title="Your highlights" count={zot.annotations.length}>
+          {zot.annotations.map((a, i) => (
             <blockquote className="highlight" key={i} style={{ "--f": a.color || "var(--line-strong)" }}>
               {a.text}{a.comment && <em>{a.comment}</em>}<small>page {a.page || "?"}</small>
             </blockquote>
           ))}
         </Block>
       )}
-      {it.notes.length > 0 && <Block title="Notes in Zotero" count={it.notes.length}>{it.notes.map((t, i) => <p className="noteread" key={i}>{t}</p>)}</Block>}
-      {it.indexed && <Passages key={support || first} citekey={it.citekey} initial={support || first} />}
-      {it.abstract && <Block title="Abstract"><p className="serif body">{it.abstract}</p></Block>}
-      {it.tags.length > 0 && <Block title="Tags"><div className="pills">{it.tags.map((t) => <span className="pill plain" key={t}>{t}</span>)}</div></Block>}
-      <Block title="Details">
-        <dl className="fields">
-          {Object.entries(it.fields).filter(([k]) => FIELD_LABEL[k]).map(([k, v]) => <div key={k}><dt>{FIELD_LABEL[k]}</dt><dd>{v}</dd></div>)}
-        </dl>
-      </Block>
-    </div>
-  );
-}
-
-function LibraryHint() {
-  const { zotero, refs } = useApp();
-  const cited = Object.values(refs || {}).filter((r) => r.contexts.length);
-  return (
-    <div className="panel">
-      <h2 className="paneltitle">Your library</h2>
-      <p className="hint">Read from Zotero on this server; nothing here changes it.</p>
-      {zotero?.available && (
-        <dl className="fields">
-          <div><dt>Items</dt><dd>{zotero.items.length.toLocaleString()}</dd></div>
-          <div><dt>With a PDF</dt><dd>{zotero.items.filter((i) => i.has_pdf).length.toLocaleString()}</dd></div>
-          <div><dt>Searchable text</dt><dd>{zotero.items.filter((i) => i.indexed).length.toLocaleString()}</dd></div>
-          {refs && <div><dt>Cited here</dt><dd>{cited.filter((r) => r.zotero).length} of {plural(cited.length, "reference")}</dd></div>}
-        </dl>
-      )}
-      <p className="hint">Select an item to read its abstract, your highlights and notes, and to open its PDF in the app.</p>
+      {zot && zot.notes.length > 0 && <Block title="Your notes in Zotero" count={zot.notes.length}>{zot.notes.map((t, i) => <p className="noteread" key={i}>{t}</p>)}</Block>}
+      {r.indexed ? <Passages key={support || first} citekey={r.key} initial={support || first} />
+        : <Block title="Inside this paper"><p className="empty">Its text is not in the ZotPilot index, so passages cannot be searched.</p></Block>}
+      {r.abstract && <Block title="Abstract"><p className="serif body">{r.abstract}</p></Block>}
+      {zot && zot.tags.length > 0 && <Block title="Tags"><div className="pills">{zot.tags.map((t) => <span className="pill plain" key={t}>{t}</span>)}</div></Block>}
     </div>
   );
 }
@@ -384,7 +327,6 @@ function LibraryHint() {
 export default function Inspector() {
   const { route, selId } = useApp();
   if (route.view === "refs" && route.id) return <RefPanel key={route.id} refKey={route.id} />;
-  if (route.view === "library") return route.id ? <ZoteroPanel key={route.id} itemKey={route.id} /> : <LibraryHint />;
   if (selId) return <UnitPanel key={selId} id={selId} />;
   return <Overview />;
 }

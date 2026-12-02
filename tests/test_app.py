@@ -98,15 +98,10 @@ def _zotero(tmp_path):
     return Library(z, None, base)
 
 
-def test_zotero_catalog_item_and_file(tmp_path):
+def test_zotero_item_and_file(tmp_path):
     lib = _zotero(tmp_path)
-    cat = lib.catalog()
-    assert cat["available"] and [i["key"] for i in cat["items"]] == ["AAAA1111"]           # the deleted item is gone
-    it = cat["items"][0]
-    assert (it["title"], it["year"], it["venue"], it["authors"], it["citekey"], it["has_pdf"]) == \
-        ("Clustering conformers", "2020", "J. Chem.", "Kim and Lee", "kim2020", True)
-    assert it["collections"] == [1] and it["tags"] == ["method"] and cat["collections"][0]["name"] == "Clustering"
     d = lib.item("AAAA1111")
+    assert (d["title"], d["citekey"], d["tags"], d["type"]) == ("Clustering conformers", "kim2020", ["method"], "journalArticle")
     assert d["abstract"] == "We cluster things." and d["creators"] == ["Hye Kim", "Ann Lee"] and d["notes"] == ["Read section 2"]
     assert d["annotations"] == [{"text": "a highlighted line", "comment": "why it matters", "color": "#ffd400", "page": "3"}]
     assert {a["key"]: a["available"] for a in d["attachments"]} == {"PDFKEY01": True, "PDFKEY02": False}
@@ -162,8 +157,7 @@ def test_app_routes(cfg, tmp_path):
         sync_paper(cfg, "MINI")                                                 # a sync leaves the user's own note alone
         assert (cfg.vault_path("MINI") / "notes/Plan.md").exists()
 
-        cat = json.loads(get("/api/zotero").read())
-        assert cat["items"][0]["citekey"] == "kim2020"
+        assert status("/api/zotero") == 404                                     # the library itself is not listed
         assert json.loads(get("/api/zotero/item?key=AAAA1111").read())["abstract"] == "We cluster things."
         pdf = get("/api/zotero/file?key=PDFKEY01")
         assert pdf.read().startswith(b"%PDF") and pdf.headers["Content-Type"] == "application/pdf"

@@ -13,7 +13,6 @@ export const api = {
   passages: (key, q) => json(`api/passages?key=${enc(key)}&q=${enc(q)}`),
   vault: () => json("api/vault"),
   note: (path) => json(`api/vault/note?path=${enc(path)}`),
-  zotero: () => json("api/zotero"),
   zoteroItem: (key) => json(`api/zotero/item?key=${enc(key)}`),
   /** Run one edit. Resolves with {status, reason}; throws when the server refuses it. */
   async post(route, payload) {

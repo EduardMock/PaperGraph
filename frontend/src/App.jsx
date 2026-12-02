@@ -6,7 +6,6 @@ import MapView from "./views/MapView.jsx";
 import BalanceView from "./views/BalanceView.jsx";
 import ReferencesView from "./views/ReferencesView.jsx";
 import VaultView from "./views/VaultView.jsx";
-import LibraryView from "./views/LibraryView.jsx";
 import Inspector from "./Inspector.jsx";
 import { Gallery, Lightbox, Palette, Reader } from "./overlays.jsx";
 
@@ -18,7 +17,6 @@ const VIEWS = [
   { id: "balance", label: "Balance", key: "b", hint: "Where the words are and where each figure is used" },
   { id: "refs", label: "References", key: "r", hint: "Every reference, where it is cited, and its paper" },
   { id: "vault", label: "Vault", key: "v", hint: "The Obsidian vault built from this graph" },
-  { id: "library", label: "Library", key: "z", hint: "Your Zotero library" },
 ];
 
 function parseHash() {
@@ -48,9 +46,10 @@ export default function App() {
   const [hovered, setHovered] = useState(null);
   const [linkFrom, setLinkFrom] = useState(null);
   const [theme, setTheme] = useState(() => new URLSearchParams(location.search).get("theme") || store.get("pg-theme", "auto"));
+  const [obsidian, setObsidianState] = useState(() => store.get("pg-obsidian", true));   // this device has the vault
+  const setObsidian = useCallback((on) => { store.set("pg-obsidian", on); setObsidianState(on); }, []);
   const [refs, setRefs] = useState(null);
   const [vault, setVault] = useState(null);
-  const [zotero, setZotero] = useState(null);
   const [version, setVersion] = useState(0);            // bumps whenever stored state may have changed
   const [overlay, setOverlay] = useState(null);          // {type: 'image'|'table'|'gallery'|'reader'|'palette', ...}
   const raw = useRef("");
@@ -80,10 +79,8 @@ export default function App() {
 
   const loadRefs = useCallback(async () => { if (!refs) setRefs((await api.refs()).refs); }, [refs]);
   const loadVault = useCallback(async () => setVault(await api.vault()), []);
-  const loadZotero = useCallback(async () => { if (!zotero) setZotero(await api.zotero()); }, [zotero]);
-  useEffect(() => { if (G && (route.view === "refs" || route.view === "library")) loadRefs().catch(() => {}); }, [G, route.view, loadRefs]);
+  useEffect(() => { if (G && route.view === "refs") loadRefs().catch(() => {}); }, [G, route.view, loadRefs]);
   useEffect(() => { if (G) loadVault().catch(() => {}); }, [G, version, loadVault]);
-  useEffect(() => { if (route.view === "library") loadZotero().catch(() => {}); }, [route.view, loadZotero]);
 
   // ---- routing
   useEffect(() => {
@@ -206,9 +203,9 @@ export default function App() {
   const app = {
     G, ix, route, go, selId, select, pick, q, setQ, issuesOnly, setIssuesOnly, flagFilter, setFlagFilter,
     showAll, compact, collapsed, toggleCollapsed, hovered, setHovered, linkFrom, setLinkFrom, act, setFlag,
-    refs, vault, zotero, version, setOverlay, loadVault,
+    refs, vault, version, setOverlay, loadVault, obsidian, setObsidian,
   };
-  const View = { map: MapView, balance: BalanceView, refs: ReferencesView, vault: VaultView, library: LibraryView }[route.view];
+  const View = { map: MapView, balance: BalanceView, refs: ReferencesView, vault: VaultView }[route.view];
   const current = VIEWS.find((v) => v.id === route.view);
 
   return (

@@ -71,7 +71,7 @@ def _annotations(conn: sqlite3.Connection) -> tuple[dict[str, str], list[dict]]:
 
 
 def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None = None,
-               editable: bool = False) -> dict:
+               editable: bool = False, vault_path: str | None = None) -> dict:
     """Nodes (sections, abstract, paragraphs, floats) and edges (\\ref and SI mentions) of the
     current snapshot, with findings, todos and notes attached to the unit they sit in."""
     v = _View(conn, paper)
@@ -145,7 +145,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None =
     for uid, flag in flags.items():
         if uid in nodes:
             nodes[uid]["flag"] = flag
-    return {"paper": paper.key, "sha": v.sha, "main": paper.main, "vault": vault, "editable": editable,
+    return {"paper": paper.key, "sha": v.sha, "main": paper.main, "vault": vault, "vault_path": vault_path, "editable": editable,
             "flags": list(FLAGS), "links": [k for k in links if k["src"] in nodes and k["dst"] in nodes],
             "nodes": list(nodes.values()), "edges": list(edges.values())}
 
@@ -349,8 +349,6 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
             try:
                 if name == "passages":
                     return self._json({"passages": library.passages(q.get("key", ""), q.get("q", "")) if library else []})
-                if name == "zotero":
-                    return self._json(library.catalog() if library else {"available": False, "items": [], "collections": []})
                 if name == "zotero/item":
                     return self._json(library.item(q.get("key", "")) if library else None)
                 if name == "zotero/file":
@@ -363,7 +361,7 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
                 conn = self._db()
                 try:
                     if name == "graph":
-                        self._json(graph_data(conn, paper, vault, bool(actions)))
+                        self._json(graph_data(conn, paper, vault, bool(actions), str(vault_dir) if vault_dir else None))
                     elif name == "unit":
                         self._json(unit_data(conn, paper, q.get("id", ""), mirror))
                     elif name == "vault":

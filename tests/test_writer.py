@@ -120,3 +120,15 @@ def test_deliberate_note_clear(synced, paper, tmp_path):
     roundtrip(synced, paper, v)
     assert synced.execute("SELECT body FROM notes WHERE owner_id=?", (uid,)).fetchone()[0] == ""
     assert split_notes(p.read_text())[1] == ""
+
+
+def test_obsidian_config_written_once(tmp_path):
+    import json
+    from papergraph.vault.writer import ensure_obsidian_config
+    v = tmp_path / "v"
+    v.mkdir()
+    assert ensure_obsidian_config(v) is True
+    graph = json.loads((v / ".obsidian/graph.json").read_text())
+    assert graph["colorGroups"][0] == {"query": "tag:#flag/key", "color": {"a": 1, "rgb": 0xB98300}}
+    (v / ".obsidian/graph.json").write_text("{}")                      # the user, or Obsidian, changed it
+    assert ensure_obsidian_config(v) is False and (v / ".obsidian/graph.json").read_text() == "{}"
