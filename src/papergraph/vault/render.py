@@ -385,17 +385,8 @@ def split_notes(content: str) -> tuple[str, str]:
     return content[:end], content[end:].strip()
 
 
-def owner_of(path: str, conn: sqlite3.Connection, main: str | None = None) -> str | None:
-    """Unit id whose note renders at path, by the same rule as render_vault.
-
-    main is the paper's main file; when omitted it is the file of the first unit ever created
-    (the store allocates ids in document order with the main file first).
-    """
-    if main is None:
-        row = conn.execute("SELECT file FROM units ORDER BY id LIMIT 1").fetchone()
-        if row is None:
-            return None
-        main = row[0]
+def owner_of(path: str, conn: sqlite3.Connection, main: str) -> str | None:
+    """Unit id whose note renders at path, by the same rule as render_vault; main is the paper's main file."""
     notes = {r[0]: r[1] for r in conn.execute("SELECT owner_id, body FROM notes")}
     rows = conn.execute("SELECT * FROM units WHERE kind IN ('section', 'figure', 'table')").fetchall()
     rows.sort(key=lambda r: (r["file"] != main, r["file"], r["ord"], r["id"]))

@@ -18,3 +18,8 @@ def test_to_plain_display_math():
     out = to_plain(r"$x$ C--N \AA{} $$E = mc^2$$ then \[ x = \frac{a}{b} \\ y \] and "
                    r"\begin{align*} a &= b \\ c &= d \end{align*} R\&D \textbf{bold} {x}.")
     assert out == "$x$ C–N Å [equation] then [equation] and [equation] R&D bold x."
+
+
+def test_line_break_is_not_display_math():
+    out = to_plain(r"a \\[2pt] b then \[ x \] c")
+    assert "b then" in out and "[equation]" in out

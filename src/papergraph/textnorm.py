@@ -13,7 +13,7 @@ _CMD_ARG_FALLBACK = re.compile(r"\\[a-zA-Z]+\*?")
 _CONTROL_SPACE = re.compile(r"\\\s")
 _DISPLAY_ENVS = "equation|align|gather|multline|eqnarray|displaymath"
 _DISPLAY_MATH = re.compile(
-    r"\$\$.*?\$\$|\\\[.*?\\\]"
+    r"\$\$.*?\$\$|(?<!\\)\\\[.*?\\\]"  # a line break \\[2pt] is not an opener
     r"|\\begin\s*\{(" + _DISPLAY_ENVS + r")(\*?)\}.*?\\end\s*\{\1\2\}", re.S)
 _INLINE_MATH = re.compile(r"(\$[^$]+\$)")
 _LEFTOVER = re.compile(r"\\\\|\\[A-Za-z@]+\*?|\\.|[&{}]")

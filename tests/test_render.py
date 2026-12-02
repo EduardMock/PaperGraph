@@ -74,10 +74,10 @@ def test_split_notes_without_marker():
 def test_owner_of(synced, paper, mini_dir):
     pep = [u for u in current_units(synced, "section") if u["slug"] == "sec-pep"][0]["id"]
     fig = current_units(synced, "figure")[0]["id"]
-    assert owner_of("sections/sec-pep.md", synced) == pep and owner_of("figures/fig-pep.md", synced) == fig
-    assert owner_of("reports/check.md", synced) is None and owner_of("0_MINI.md", synced) is None
+    assert owner_of("sections/sec-pep.md", synced, paper.main) == pep and owner_of("figures/fig-pep.md", synced, paper.main) == fig
+    assert owner_of("reports/check.md", synced, paper.main) is None and owner_of("0_MINI.md", synced, paper.main) is None
     snap(synced, (mini_dir / "main.tex").read_text().replace("\\subsection{Catalyst}\n", ""), "a2", "a1")
-    assert owner_of("sections/catalyst.md", synced) is None
+    assert owner_of("sections/catalyst.md", synced, paper.main) is None
     assert "sections/catalyst.md" not in render_vault(synced, paper)
 
 
@@ -113,7 +113,7 @@ def test_si_and_main_do_not_collide(conn, paper):
     assert "[[sections/sec-methods|Methods]]" not in files["figures/SI-fig-a.md"]
     for path, uid in (("sections/sec-methods.md", secs["main.tex"]), ("sections/SI-sec-methods.md", secs["SI.tex"]),
                       ("figures/fig-a.md", figs["main.tex"]), ("figures/SI-fig-a.md", figs["SI.tex"])):
-        assert owner_of(path, conn) == uid and owner_of(path, conn, "main.tex") == uid
+        assert owner_of(path, conn, "main.tex") == uid
 
 
 def test_split_notes_strips_both_ends():
@@ -123,3 +123,11 @@ def test_split_notes_strips_both_ends():
 def test_yaml_quoting():
     assert [_yaml(v) for v in ("0x1F", "1e3", "123", "a\nb", "plain", "sec:pep")] == \
         ['"0x1F"', '"1e3"', '"123"', '"a\\nb"', "plain", '"sec:pep"']
+
+
+def test_owner_of_requires_main(synced):
+    import inspect
+    assert inspect.signature(owner_of).parameters["main"].default is inspect.Parameter.empty
+    # Units from a file other than main live under a prefixed path, never the bare one.
+    assert owner_of("sections/sec-pep.md", synced, "other.tex") is None
+    assert owner_of("sections/main-sec-pep.md", synced, "other.tex") is not None
