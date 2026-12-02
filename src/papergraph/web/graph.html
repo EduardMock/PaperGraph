@@ -6,269 +6,539 @@
 <title>PaperGraph</title>
 <style>
 :root {
-  --bg: #f7f7f5; --panel: #ffffff; --fg: #1d1d1f; --muted: #6b6b70; --border: #d9d9de;
-  --band: #efeff2; --chip: #ffffff; --accent: #2f6fdf; --fig: #2f9e6b; --si: #8a5cd6;
-  --err: #d43c3c; --warn: #d98a00; --info: #8a8a90; --todo: #b5651d; --edge: rgba(40,40,60,.22);
+  --bg: #f6f6f4; --panel: #ffffff; --fg: #1d1d1f; --muted: #6b6b70; --border: #dcdce1;
+  --band: #eeeef1; --chip: #ffffff; --accent: #2f6fdf; --accent-soft: rgba(47,111,223,.12);
+  --fig: #2a9464; --si: #8156cf; --err: #d43c3c; --warn: #c98300; --info: #8a8a90; --todo: #b5651d;
+  --edge: rgba(40,40,60,.20); --bar: #c9c9d1;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #161618; --panel: #1f1f22; --fg: #ececf0; --muted: #9a9aa2; --border: #34343a;
-    --band: #1b1b1e; --chip: #26262a; --accent: #6b9cff; --fig: #4cc38a; --si: #b08cff;
-    --err: #ff6b6b; --warn: #ffb347; --info: #8f8f96; --todo: #e09a5a; --edge: rgba(220,220,240,.20);
+  :root {
+    --bg: #151517; --panel: #1e1e21; --fg: #ececf0; --muted: #9a9aa2; --border: #34343a;
+    --band: #1a1a1d; --chip: #26262a; --accent: #6b9cff; --accent-soft: rgba(107,156,255,.16);
+    --fig: #4cc38a; --si: #b08cff; --err: #ff6b6b; --warn: #ffb347; --info: #8f8f96; --todo: #e09a5a;
+    --edge: rgba(220,220,240,.18); --bar: #4a4a52;
   }
 }
 * { box-sizing: border-box; }
+html { scroll-padding-top: 64px; }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px 16px;
-  align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
-header h1 { font-size: 15px; margin: 0; }
-header .meta { color: var(--muted); }
-header input[type=search] { flex: 1 1 180px; max-width: 320px; padding: 5px 8px; border: 1px solid var(--border);
-  border-radius: 6px; background: var(--bg); color: var(--fg); }
-header label { color: var(--muted); user-select: none; }
-header button { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
-  color: var(--fg); cursor: pointer; }
-.legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
-.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
-main { display: flex; gap: 0; align-items: flex-start; }
-#canvas { position: relative; flex: 1 1 auto; min-width: 0; padding: 16px; }
-#edges { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-#edges path { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+
+header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;
+  padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
+header h1 { font-size: 15px; margin: 0 4px 0 0; white-space: nowrap; }
+#q { flex: 1 1 200px; max-width: 300px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--fg); font: inherit; }
+.stats { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.stat { padding: 3px 9px; border-radius: 999px; background: var(--band); color: var(--muted); white-space: nowrap; }
+.stat b { color: var(--fg); font-weight: 600; }
+.stat.err b { color: var(--err); } .stat.warn b { color: var(--warn); } .stat.todo b { color: var(--todo); }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
+#canvas { position: relative; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 28px;
+  padding: 14px 16px 60px; align-items: start; }
+#edges { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; overflow: visible; }
+#edges path { fill: none; stroke: var(--edge); stroke-width: 1.1; }
 #edges path.si { stroke-dasharray: 4 3; }
-#edges path.on { stroke: var(--accent); stroke-width: 2.2; }
-#edges.focus path:not(.on) { opacity: .08; }
-.group-title { margin: 18px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .05em;
+#edges path.on { stroke: var(--accent); stroke-width: 2; }
+.col-title { margin: 2px 0 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em;
   text-transform: uppercase; color: var(--muted); }
-.sec { background: var(--band); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px 10px;
-  margin: 0 0 10px; }
-.sec .sec { background: var(--panel); margin: 8px 0 0; }
-.sec > .head { display: flex; gap: 8px; align-items: baseline; cursor: pointer; flex-wrap: wrap; }
-.sec > .head b { font-size: 13px; }
-.sec > .head .w { color: var(--muted); font-size: 11.5px; }
-.sec > .head .w.over { color: var(--warn); font-weight: 600; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.chip { position: relative; max-width: 230px; padding: 4px 8px 4px 8px; border: 1px solid var(--border);
-  border-radius: 7px; background: var(--chip); cursor: pointer; font-size: 12px; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; }
+
+.sec { background: var(--band); border: 1px solid var(--border); border-radius: 10px; margin: 0 0 8px; }
+.sec .sec { background: var(--panel); margin: 6px 0 0; }
+.head { display: flex; gap: 6px; align-items: center; padding: 6px 10px 6px 4px; cursor: pointer; border-radius: 9px; }
+.head:hover { background: var(--accent-soft); }
+.caret { flex: none; width: 20px; height: 20px; padding: 0; border: 0; background: none; color: var(--muted);
+  font-size: 11px; transition: transform .12s; }
+.sec.collapsed > .head .caret { transform: rotate(-90deg); }
+.head .name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head .meta { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.head .meta.over { color: var(--warn); font-weight: 600; }
+.head .spacer { flex: 1 1 auto; }
+.strip { display: none; gap: 2px; align-items: flex-end; flex: none; }
+.sec.collapsed > .head .strip { display: flex; }
+.strip i { width: 5px; height: 12px; border-radius: 1.5px; background: var(--bar); }
+.strip i.figure, .strip i.table { background: var(--fig); }
+.strip i.error { background: var(--err); } .strip i.warn { background: var(--warn); } .strip i.todo { background: var(--todo); }
+.wbar { height: 3px; margin: 0 10px 0 30px; border-radius: 2px; background: transparent; }
+.wbar i { display: block; height: 100%; border-radius: 2px; background: var(--bar); }
+.wbar.over i { background: var(--warn); }
+.body { padding: 6px 10px 10px 30px; }
+.sec.collapsed > .body, .sec.collapsed > .wbar { display: none; }
+#canvas.filtering .sec.collapsed > .body { display: block; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chips + .sec, .sec + .chips { margin-top: 6px; }
+
+.chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--chip); cursor: pointer; font-size: 12px; }
+.chip .n { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.chip .t { min-width: 0; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .wc { color: var(--muted); font-size: 10.5px; flex: none; }
 .chip.figure, .chip.table { border-color: var(--fig); border-width: 1.5px; }
-.chip.notmain { border-color: var(--si); }
+.chip.figure .n, .chip.table .n { color: var(--fig); font-weight: 600; }
+.chip.orphan { border-style: dashed; }
 .chip.abstract { font-style: italic; }
-.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+.chip:hover, .chip.peer, .head.peer { border-color: var(--accent); background: var(--accent-soft); }
+.chip.has-error { box-shadow: inset 3px 0 0 var(--err); }
+.chip.has-warn { box-shadow: inset 3px 0 0 var(--warn); }
+body.compact .chip.paragraph .t { display: none; }
+.dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .dot.error { background: var(--err); } .dot.warn { background: var(--warn); } .dot.info { background: var(--info); }
-.dot.todo { background: var(--todo); border-radius: 1px; }
-.has-error { box-shadow: inset 3px 0 0 var(--err); }
-.has-warn { box-shadow: inset 3px 0 0 var(--warn); }
+.dot.todo { background: var(--todo); border-radius: 1.5px; }
 .sel { outline: 2px solid var(--accent); outline-offset: 1px; }
-.dim { opacity: .28; }
+#canvas.focus .chip:not(.near):not(.sel) { opacity: .32; }
 .hidden { display: none !important; }
-aside { position: sticky; top: 52px; flex: 0 0 340px; max-height: calc(100vh - 52px); overflow: auto;
-  padding: 16px; border-left: 1px solid var(--border); background: var(--panel); }
-aside h2 { font-size: 14px; margin: 0 0 4px; }
-aside .sub { color: var(--muted); margin-bottom: 10px; }
-aside h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 4px; }
-aside ul { margin: 0; padding-left: 16px; }
-aside li { margin: 2px 0; }
-aside a { color: var(--accent); cursor: pointer; text-decoration: none; }
-aside pre { white-space: pre-wrap; background: var(--bg); padding: 6px 8px; border-radius: 6px; margin: 0; font: inherit; }
+
+aside { position: sticky; top: 49px; height: calc(100vh - 49px); overflow: auto; padding: 14px 16px 40px;
+  border-left: 1px solid var(--border); background: var(--panel); }
+aside h2 { font-size: 14px; margin: 0 0 4px; overflow-wrap: anywhere; }
+aside .sub { color: var(--muted); margin-bottom: 8px; overflow-wrap: anywhere; }
+aside h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 14px 0 4px; }
+aside ul { list-style: none; margin: 0; padding: 0; }
+aside li { padding: 4px 6px; border-radius: 6px; display: flex; gap: 7px; align-items: baseline; }
+aside li[data-go] { cursor: pointer; }
+aside li[data-go]:hover { background: var(--accent-soft); }
+aside li .dot { position: relative; top: -1px; }
+aside li small { color: var(--muted); display: block; }
+aside pre { white-space: pre-wrap; background: var(--bg); padding: 8px; border-radius: 6px; margin: 0; font: inherit; }
+aside .back { margin-bottom: 10px; }
 .empty { color: var(--muted); }
-@media (max-width: 900px) {
-  main { flex-direction: column; }
-  aside { position: static; flex: none; width: 100%; max-height: none; border-left: 0; border-top: 1px solid var(--border); }
-  #canvas { width: 100%; }
+.shot { display: block; width: 100%; margin: 6px 0; border: 1px solid var(--border); border-radius: 8px;
+  background: #fff; cursor: zoom-in; }
+iframe.shot { height: 420px; cursor: auto; }
+.caption { margin: 4px 0 0; }
+.fulltext { white-space: pre-wrap; margin: 0; line-height: 1.5; }
+.tablewrap { overflow: auto; max-height: 60vh; border: 1px solid var(--border); border-radius: 8px; }
+table.t { border-collapse: collapse; font-size: 12px; width: 100%; }
+table.t td { padding: 4px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.t tr:first-child td { font-weight: 600; background: var(--band); position: sticky; top: 0; }
+.overlay { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.72); display: none; overflow: auto; }
+.overlay.open { display: block; }
+#lightbox { cursor: zoom-out; padding: 24px; text-align: center; }
+#lightbox img { max-width: 100%; background: #fff; border-radius: 8px; }
+#lightbox .tablewrap { max-height: none; background: var(--panel); display: inline-block; text-align: left; cursor: auto; }
+#gallery { background: var(--bg); padding: 0 16px 40px; }
+#gallery .bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 10px 0;
+  background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+#gallery .bar h2 { margin: 0; font-size: 15px; flex: 1; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.grid h3 { grid-column: 1 / -1; margin: 10px 0 0; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.card { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; cursor: pointer;
+  display: flex; flex-direction: column; }
+.card:hover { border-color: var(--accent); }
+.card .thumb { height: 190px; background: #fff; display: flex; align-items: center; justify-content: center; color: #888; }
+.card .thumb img { max-width: 100%; max-height: 190px; }
+.card .cap { padding: 8px 10px; border-top: 1px solid var(--border); }
+.card .cap b { display: block; overflow-wrap: anywhere; }
+.card .cap small { color: var(--muted); }
+.card.orphan { border-style: dashed; }
+kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; }
+
+@media (max-width: 1100px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  aside { position: static; height: auto; border-left: 0; border-top: 1px solid var(--border); }
+}
+@media (max-width: 760px) {
+  #canvas { grid-template-columns: minmax(0, 1fr); }
+  .chip .t { max-width: 180px; }
 }
 </style>
 </head>
 <body>
 <header>
   <h1 id="title">PaperGraph</h1>
-  <span class="meta" id="meta"></span>
-  <input type="search" id="q" placeholder="Filter by words, label or id">
-  <label><input type="checkbox" id="issues"> only findings &amp; todos</label>
-  <button id="reload" title="Reload after a sync">Reload</button>
-  <div class="legend">
-    <span><i style="background:var(--chip);border:1px solid var(--border)"></i>paragraph</span>
-    <span><i style="border:1.5px solid var(--fig)"></i>figure/table</span>
-    <span><i style="border:1px solid var(--si)"></i>SI</span>
-    <span><span class="dot error"></span>error</span>
-    <span><span class="dot warn"></span>warning</span>
-    <span><span class="dot todo"></span>todo</span>
-    <span>— ref &nbsp;┄ SI mention</span>
-  </div>
+  <input type="search" id="q" placeholder="Filter: words, label, cite key, id   ( / )">
+  <button id="issues" aria-pressed="false" title="Show only items with findings or todos">Issues only</button>
+  <button id="links" aria-pressed="false" title="Draw every link, not only those of the hovered or selected item">All links</button>
+  <button id="compact" aria-pressed="false" title="Hide paragraph text">Compact</button>
+  <button id="fold" title="Collapse or expand all sections">Collapse all</button>
+  <button id="figs" title="All figures and tables of the current version">Figures &amp; tables</button>
+  <div class="stats" id="stats"></div>
 </header>
 <main>
-  <div id="canvas"><svg id="edges"></svg><div id="tree"></div></div>
-  <aside id="detail"><p class="empty">Click a paragraph, figure or section heading to see its references, findings, todos and your note.</p></aside>
+  <div id="canvas">
+    <svg id="edges"></svg>
+    <div id="col-main"></div>
+    <div id="col-si"></div>
+  </div>
+  <aside id="detail"></aside>
 </main>
+<div class="overlay" id="gallery"></div>
+<div class="overlay" id="lightbox"></div>
 <script>
 "use strict";
-let G = null, byId = new Map(), out = new Map(), inc = new Map(), elOf = new Map(), selected = null;
+let G = null, raw = "", byId = new Map(), out = new Map(), inc = new Map(), kidsOf = new Map();
+let elOf = new Map(), boxOf = new Map(), selected = null, hovered = null, showAll = false, updated = null;
+const collapsed = new Set();
 const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const tree = $("#canvas");
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 
-function worst(n) {
-  const sev = n.findings.map((f) => f.severity);
-  return sev.includes("error") ? "error" : sev.includes("warn") ? "warn" : sev.length ? "info" : null;
+const SEV = ["error", "warn", "info"];
+const worst = (n) => SEV.find((s) => n.findings.some((f) => f.severity === s)) || null;
+function subtreeWorst(n) {
+  let w = worst(n), todo = n.todos.length > 0;
+  for (const k of kidsOf.get(n.id) || []) {
+    const r = subtreeWorst(k);
+    if (r.w && (!w || SEV.indexOf(r.w) < SEV.indexOf(w))) w = r.w;
+    todo = todo || r.todo;
+  }
+  return {w, todo};
 }
-function badges(n) {
-  const w = worst(n);
-  return (w ? `<span class="dot ${w}"></span>` : "") + (n.todos.length ? `<span class="dot todo"></span>` : "");
-}
-function chip(n) {
-  const d = document.createElement("div");
-  const w = worst(n);
-  d.className = `chip ${n.kind}${n.main ? "" : " notmain"}${w === "error" ? " has-error" : w === "warn" ? " has-warn" : ""}`;
-  const label = n.kind === "paragraph" ? `¶ ${n.title}` : n.title;
-  d.innerHTML = badges(n) + esc(label);
-  d.title = `${n.id} · ${n.file}:${n.line ?? ""}`;
+const name = (n) => n.kind === "paragraph" ? `¶ ${n.title}` : n.title;
+const kids = (id) => kidsOf.get(id) || [];
+
+function chip(n, num) {
+  const d = document.createElement("div"), w = worst(n), refs = (inc.get(n.id) || []).length;
+  const isFloat = n.kind === "figure" || n.kind === "table";
+  d.className = `chip ${n.kind}${w === "error" ? " has-error" : w === "warn" ? " has-warn" : ""}${isFloat && !refs ? " orphan" : ""}`;
   d.dataset.id = n.id;
-  d.onclick = (e) => { e.stopPropagation(); select(n.id); };
+  d.title = `${n.title}\n${n.file}:${n.line ?? ""} · ${n.id}`;
+  let h = "";
+  if (w) h += `<span class="dot ${w}"></span>`;
+  if (n.todos.length) h += `<span class="dot todo"></span>`;
+  if (n.kind === "paragraph") h += `<span class="n">¶${num}</span><span class="t">${esc(n.title)}</span><span class="wc">${n.words}</span>`;
+  else if (isFloat) h += `<span class="t">${esc(n.title)}</span><span class="n">${refs ? "×" + refs : "unused"}</span>`;
+  else h += `<span class="t">${esc(n.title)}</span>`;
+  d.innerHTML = h;
   elOf.set(n.id, d);
   return d;
 }
-function section(n, kids) {
-  const box = document.createElement("div");
-  box.className = "sec";
+function section(n, maxWords) {
+  const box = document.createElement("div"), ch = kids(n.id), sw = subtreeWorst(n);
+  box.className = "sec" + (collapsed.has(n.id) ? " collapsed" : "");
   box.dataset.id = n.id;
+  const paras = ch.filter((k) => k.kind === "paragraph").length, floats = ch.filter((k) => k.kind === "figure" || k.kind === "table").length;
+  const over = n.target && n.total_words > n.target;
+  const counts = [n.target ? `${n.total_words} / ${n.target} words` : `${n.total_words} words`,
+                  paras ? `${paras} ¶` : "", floats ? `${floats} fig` : ""].filter(Boolean).join(" · ");
+  const strip = ch.filter((k) => k.kind !== "section").map((k) => {
+    const w = worst(k);
+    return `<i class="${w === "error" || w === "warn" ? w : k.todos.length ? "todo" : k.kind}"></i>`;
+  }).join("");
   const head = document.createElement("div");
   head.className = "head";
-  const over = n.target && n.total_words > n.target;
-  const words = n.target ? `${n.total_words} / ${n.target} words` : `${n.total_words} words`;
-  head.innerHTML = `${badges(n)}<b>${esc(n.title)}</b><span class="w${over ? " over" : ""}">${words}${n.label ? " · " + esc(n.label) : ""}</span>`;
-  head.onclick = (e) => { e.stopPropagation(); select(n.id); };
+  head.dataset.id = n.id;
+  head.innerHTML = `<button class="caret" aria-label="Collapse or expand">▾</button>`
+    + (sw.w ? `<span class="dot ${sw.w}"></span>` : "") + (sw.todo ? `<span class="dot todo"></span>` : "")
+    + `<span class="name">${esc(n.title)}</span><span class="spacer"></span><span class="strip">${strip}</span>`
+    + `<span class="meta${over ? " over" : ""}">${counts}</span>`;
   box.appendChild(head);
   elOf.set(n.id, head);
-  const chips = document.createElement("div");
-  chips.className = "chips";
-  for (const k of kids(n.id)) {
-    if (k.kind === "section") {
-      if (chips.childElementCount) box.appendChild(chips.cloneNode(false)); // keep order visible
-      box.appendChild(section(k, kids));
+  boxOf.set(n.id, box);
+  if (n.level === 1 && maxWords) {
+    const bar = document.createElement("div");
+    bar.className = "wbar" + (over ? " over" : "");
+    bar.innerHTML = `<i style="width:${Math.max(1, Math.round(100 * n.total_words / maxWords))}%"></i>`;
+    box.appendChild(bar);
+  }
+  const body = document.createElement("div");
+  body.className = "body";
+  let row = null, num = 0;
+  for (const k of ch) {
+    if (k.kind === "section") { row = null; body.appendChild(section(k, 0)); continue; }
+    if (!row) { row = document.createElement("div"); row.className = "chips"; body.appendChild(row); }
+    row.appendChild(chip(k, k.kind === "paragraph" ? ++num : 0));
+  }
+  box.appendChild(body);
+  return box;
+}
+function column(el, title, roots) {
+  el.innerHTML = roots.length ? `<div class="col-title">${title}</div>` : "";
+  const maxWords = Math.max(1, ...roots.filter((n) => n.kind === "section").map((n) => n.total_words));
+  let row = null;
+  for (const n of roots) {
+    if (n.kind === "section") {
+      if (!n.title.replace("(untitled)", "").trim() && !kids(n.id).length && !n.findings.length) continue;
+      row = null;
+      el.appendChild(section(n, maxWords));
     } else {
-      let last = box.lastElementChild;
-      if (!last || !last.classList.contains("chips")) { last = document.createElement("div"); last.className = "chips"; box.appendChild(last); }
-      last.appendChild(chip(k));
+      if (!row) { row = document.createElement("div"); row.className = "chips"; row.style.marginBottom = "8px"; el.appendChild(row); }
+      row.appendChild(chip(n, 0));
     }
   }
-  return box;
 }
 function build() {
   byId = new Map(G.nodes.map((n) => [n.id, n]));
-  out = new Map(); inc = new Map(); elOf = new Map();
-  for (const e of G.edges) {
-    (out.get(e.source) || out.set(e.source, []).get(e.source)).push(e);
-    (inc.get(e.target) || inc.set(e.target, []).get(e.target)).push(e);
-  }
-  const children = new Map();
-  for (const n of G.nodes) if (n.parent) (children.get(n.parent) || children.set(n.parent, []).get(n.parent)).push(n);
-  const kids = (id) => children.get(id) || [];
-  const tree = $("#tree");
-  tree.innerHTML = "";
+  out = new Map(); inc = new Map(); kidsOf = new Map(); elOf = new Map(); boxOf = new Map();
+  const push = (m, k, v) => (m.get(k) || m.set(k, []).get(k)).push(v);
+  for (const e of G.edges) { push(out, e.source, e); push(inc, e.target, e); }
+  for (const n of G.nodes) if (n.parent) push(kidsOf, n.parent, n);
   const roots = G.nodes.filter((n) => !n.parent);
-  const groups = [["Paper", roots.filter((n) => n.main)], ["Supporting Information", roots.filter((n) => !n.main)]];
-  for (const [name, list] of groups) {
-    if (!list.length) continue;
-    const h = document.createElement("div");
-    h.className = "group-title";
-    h.textContent = name;
-    tree.appendChild(h);
-    let loose = null;
-    for (const n of list) {
-      if (n.kind === "section") { loose = null; tree.appendChild(section(n, kids)); }
-      else {
-        if (!loose) { loose = document.createElement("div"); loose.className = "chips"; tree.appendChild(loose); }
-        loose.appendChild(chip(n));
-      }
-    }
-  }
+  column($("#col-main"), "Paper", roots.filter((n) => n.main));
+  column($("#col-si"), "Supporting Information", roots.filter((n) => !n.main));
   $("#title").textContent = `PaperGraph · ${G.paper}`;
-  const nf = G.nodes.reduce((a, n) => a + n.findings.length, 0), nt = G.nodes.reduce((a, n) => a + n.todos.length, 0);
-  $("#meta").textContent = `${G.sha} · ${G.nodes.length} nodes · ${G.edges.length} links · ${nf} findings · ${nt} todos`;
+  document.title = `PaperGraph · ${G.paper}`;
+  const all = G.nodes.flatMap((n) => n.findings), nt = G.nodes.reduce((a, n) => a + n.todos.length, 0);
+  const cnt = (s) => all.filter((f) => f.severity === s).length;
+  $("#stats").innerHTML = `<span class="stat err"><b>${cnt("error")}</b> errors</span><span class="stat warn"><b>${cnt("warn")}</b> warnings</span>`
+    + `<span class="stat todo"><b>${nt}</b> todos</span><span class="stat"><b>${G.edges.length}</b> links</span>`
+    + `<span class="stat" title="Overleaf commit · page data loaded at">${esc(G.sha)} · ${updated}</span>`;
+  if (selected && !byId.has(selected)) selected = null;
   applyFilter();
-  if (selected && byId.has(selected)) select(selected); else { selected = null; drawEdges(); }
+  render();
 }
-function center(el, box) {
-  const r = el.getBoundingClientRect();
-  return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2];
+
+// ---- edges
+function anchor(id) {
+  let el = elOf.get(id), n = byId.get(id);
+  if (!el || el.classList.contains("hidden")) return null;
+  const filtering = tree.classList.contains("filtering");
+  for (let p = n.parent; p; p = byId.get(p).parent) {
+    const box = boxOf.get(p);
+    if (!box || box.classList.contains("hidden")) return null;
+    if (collapsed.has(p) && !filtering) el = elOf.get(p);
+  }
+  return el;
 }
 function drawEdges() {
-  const svg = $("#edges"), canvas = $("#canvas"), box = canvas.getBoundingClientRect();
-  svg.setAttribute("width", canvas.scrollWidth);
-  svg.setAttribute("height", canvas.scrollHeight);
-  const on = selected ? new Set([...(out.get(selected) || []), ...(inc.get(selected) || [])]) : new Set();
-  let html = "";
+  const svg = $("#edges"), box = tree.getBoundingClientRect(), focusIds = [selected, hovered].filter(Boolean);
+  svg.setAttribute("width", tree.scrollWidth);
+  svg.setAttribute("height", tree.scrollHeight);
+  const seen = new Set();
+  let dim = "", lit = "";
   for (const e of G.edges) {
-    const a = elOf.get(e.source), b = elOf.get(e.target);
-    if (!a || !b || a.closest(".hidden") || b.closest(".hidden")) continue;
-    const [x1, y1] = center(a, box), [x2, y2] = center(b, box);
-    const dy = Math.max(30, Math.abs(y2 - y1) / 2), dx = (x2 - x1) / 4;
-    html += `<path class="${e.kind}${on.has(e) ? " on" : ""}" d="M${x1},${y1} C${x1 + dx},${y1 + (y2 > y1 ? dy : -dy)} ${x2 - dx},${y2 + (y2 > y1 ? -dy : dy)} ${x2},${y2}"/>`;
+    const on = focusIds.includes(e.source) || focusIds.includes(e.target);
+    if (!on && !showAll) continue;
+    const a = anchor(e.source), b = anchor(e.target);
+    if (!a || !b || a === b) continue;
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    const sideways = Math.abs((rb.left + rb.width / 2) - (ra.left + ra.width / 2)) > Math.max(ra.width, rb.width) / 2 + 20;
+    let x1, y1, x2, y2, d;
+    if (sideways) {
+      const ltr = rb.left > ra.left;
+      x1 = (ltr ? ra.right : ra.left) - box.left; y1 = ra.top + ra.height / 2 - box.top;
+      x2 = (ltr ? rb.left : rb.right) - box.left; y2 = rb.top + rb.height / 2 - box.top;
+      const mx = (x1 + x2) / 2;
+      d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+    } else {
+      const down = rb.top > ra.top;
+      x1 = ra.left + Math.min(ra.width / 2, 40) - box.left; y1 = (down ? ra.bottom : ra.top) - box.top;
+      x2 = rb.left + Math.min(rb.width / 2, 40) - box.left; y2 = (down ? rb.top : rb.bottom) - box.top;
+      const my = (y1 + y2) / 2;
+      d = `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`;
+    }
+    const key = d + on;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const p = `<path class="${e.kind}${on ? " on" : ""}" d="${d}"/>`;
+    if (on) lit += p; else dim += p;
   }
-  svg.innerHTML = html;
-  svg.classList.toggle("focus", !!selected);
+  svg.innerHTML = dim + lit;
 }
-function link(id) {
-  const n = byId.get(id);
-  return n ? `<a data-go="${esc(id)}">${esc(n.kind === "paragraph" ? "¶ " + n.title : n.title)}</a>` : esc(id);
+function neighbours(id) {
+  return new Set([id, ...(out.get(id) || []).map((e) => e.target), ...(inc.get(id) || []).map((e) => e.source)]);
 }
-function select(id) {
-  selected = id;
-  const n = byId.get(id);
-  const near = new Set([id, ...(out.get(id) || []).map((e) => e.target), ...(inc.get(id) || []).map((e) => e.source)]);
-  for (const [nid, el] of elOf) {
-    el.classList.toggle("sel", nid === id);
-    el.classList.toggle("dim", !near.has(nid) && !(el.classList.contains("head")));
+function render() {
+  const near = selected ? neighbours(selected) : null, peers = hovered ? neighbours(hovered) : null;
+  for (const [id, el] of elOf) {
+    el.classList.toggle("sel", id === selected);
+    el.classList.toggle("near", !!near && near.has(id));
+    el.classList.toggle("peer", !!peers && peers.has(id) && id !== hovered);
   }
+  $("#col-main").parentElement.classList.toggle("focus", !!selected && byId.get(selected).kind !== "section");
+  drawEdges();
+}
+
+// ---- side panel
+const li = (id, html) => `<li${id ? ` data-go="${esc(id)}"` : ""}>${html}</li>`;
+const list = (title, items) => items.length ? `<h3>${title} (${items.length})</h3><ul>${items.join("")}</ul>` : "";
+function overview() {
+  const fs = [], ts = [];
+  for (const n of G.nodes) {
+    for (const f of n.findings) fs.push([SEV.indexOf(f.severity), n.main ? 0 : 1, f.line ?? 0,
+      li(n.id, `<span class="dot ${esc(f.severity)}"></span><span>${esc(f.message)}<small>${esc(f.rule)} · ${esc(n.file)}:${esc(f.line)}</small></span>`)]);
+    for (const t of n.todos) ts.push([["live", "plain", "dormant"].indexOf(t.state), n.main ? 0 : 1, t.line ?? 0,
+      li(n.id, `<span class="dot todo"></span><span>${esc(t.text)}<small>${esc(t.state)} · ${esc(n.file)}:${esc(t.line)}</small></span>`)]);
+  }
+  const sorted = (a) => a.sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]).map((x) => x[3]);
+  const orphans = G.nodes.filter((n) => (n.kind === "figure" || n.kind === "table") && !(inc.get(n.id) || []).length)
+    .map((n) => li(n.id, `<span>${esc(n.title)}<small>${esc(n.file)}:${esc(n.line)}</small></span>`));
+  $("#detail").innerHTML = `<h2>Overview</h2><div class="sub">Click any row to jump to it. Hover an item to see its links.</div>`
+    + (list("Findings", sorted(fs)) || `<h3>Findings</h3><div class="empty">none open</div>`)
+    + list("Todos", sorted(ts)) + list("Figures and tables never referenced", orphans)
+    + `<h3>Keys</h3><div class="sub"><kbd>/</kbd> filter · <kbd>Esc</kbd> clear · click a selected section again to fold it</div>`;
+}
+function detail(id) {
+  const n = byId.get(id);
   const loc = `${n.file}:${n.line ?? "?"}${n.line_end && n.line_end !== n.line ? "–" + n.line_end : ""}`;
   const words = n.kind === "section" ? `${n.total_words} words (own ${n.words})${n.target ? ", target " + n.target : ""}` : `${n.words} words`;
-  let h = `<h2>${esc(n.kind === "paragraph" ? "¶ " + n.title : n.title)}</h2><div class="sub">${esc(n.id)} · ${esc(n.kind)} · ${esc(loc)} · ${words}${n.label ? " · " + esc(n.label) : ""}</div>`;
-  if (n.path) h += `<div class="sub">vault: ${esc(n.path)}</div>`;
-  const list = (title, items, f) => items.length ? `<h3>${title}</h3><ul>${items.map((x) => `<li>${f(x)}</li>`).join("")}</ul>` : "";
-  h += list("Findings", n.findings, (f) => `<span class="dot ${esc(f.severity)}"></span>${esc(f.rule)} · line ${esc(f.line)}<br>${esc(f.message)}`);
-  h += list("Todos", n.todos, (t) => `<span class="dot todo"></span>${esc(t.state)} · line ${esc(t.line)}<br>${esc(t.text)}`);
-  h += list("Refers to", out.get(id) || [], (e) => `${link(e.target)}${e.kind === "si" ? " (SI)" : ""}`);
-  h += list("Referenced by", inc.get(id) || [], (e) => link(e.source));
-  if (n.cites.length) h += `<h3>Cites</h3><div>${n.cites.map(esc).join(", ")}</div>`;
-  if (n.kind === "section") {
-    const kids = G.nodes.filter((k) => k.parent === id && k.kind === "section");
-    h += list("Subsections", kids, (k) => link(k.id));
-  }
-  h += `<h3>Your note</h3>${n.note ? `<pre>${esc(n.note)}</pre>` : `<div class="empty">${n.path ? "none — write it under “## Notes” in " + esc(n.path) : "notes live on section and figure notes"}</div>`}`;
+  const go = (nid, extra = "") => { const t = byId.get(nid); return li(nid, `<span>${esc(name(t))}${extra}<small>${esc(t.file)}:${esc(t.line)}</small></span>`); };
+  let h = `<button class="back" data-overview>← Overview</button><h2>${esc(name(n))}</h2>`
+    + `<div class="sub">${esc(n.kind)} · ${esc(loc)} · ${words}${n.label ? " · " + esc(n.label) : ""} · ${esc(n.id)}</div>`;
+  h += `<div id="extra"></div>`;
+  h += list("Findings", n.findings.map((f) => li(null, `<span class="dot ${esc(f.severity)}"></span><span>${esc(f.message)}<small>${esc(f.rule)} · line ${esc(f.line)}</small></span>`)));
+  h += list("Todos", n.todos.map((t) => li(null, `<span class="dot todo"></span><span>${esc(t.text)}<small>${esc(t.state)} · line ${esc(t.line)}</small></span>`)));
+  h += list("Refers to", (out.get(id) || []).map((e) => go(e.target, e.kind === "si" ? " (SI mention)" : "")));
+  h += list("Referenced by", (inc.get(id) || []).map((e) => go(e.source)));
+  if (n.kind === "section") h += list("Subsections", kids(id).filter((k) => k.kind === "section").map((k) => go(k.id)));
+  if (n.cites.length) h += `<h3>Cites (${n.cites.length})</h3><div class="sub">${n.cites.map(esc).join(", ")}</div>`;
+  h += `<h3>Your note</h3>` + (n.note ? `<pre>${esc(n.note)}</pre>`
+    : `<div class="empty">${n.path ? "None yet. Write it under “## Notes” in the vault note " + esc(n.path) + "." : "Notes live on section and figure notes."}</div>`);
   $("#detail").innerHTML = h;
-  drawEdges();
+  $("#detail").scrollTop = 0;
+  fillExtra(n);
 }
-function clearSel() {
-  selected = null;
-  for (const el of elOf.values()) el.classList.remove("sel", "dim");
-  $("#detail").innerHTML = `<p class="empty">Click a paragraph, figure or section heading to see its references, findings, todos and your note.</p>`;
-  drawEdges();
+const imgUrl = (id, i) => `api/image?id=${encodeURIComponent(id)}&i=${i}&v=${encodeURIComponent(G.sha)}`;
+const tableHtml = (rows) => `<div class="tablewrap"><table class="t">${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>`;
+async function fillExtra(n) {
+  if (!["figure", "table", "paragraph", "abstract"].includes(n.kind)) return;
+  let u;
+  try { u = await (await fetch(`api/unit?id=${encodeURIComponent(n.id)}`, {cache: "no-store"})).json(); } catch { return; }
+  const box = $("#extra");
+  if (!box || selected !== n.id) return;
+  let h = "";
+  for (let i = 0; i < u.images; i++) h += `<img class="shot" loading="lazy" alt="${esc(n.title)}" src="${imgUrl(n.id, i)}">`;
+  if (u.rows.length) h += tableHtml(u.rows) + `<div class="sub"><a data-zoom-table style="color:var(--accent);cursor:pointer">Open table large</a></div>`;
+  if (u.caption) h += `<h3>Caption</h3><p class="caption">${esc(u.caption)}</p>`;
+  if (u.text) h += `<h3>Text</h3><p class="fulltext">${esc(u.text)}</p>`;
+  if (u.src) h += `<h3>Made by</h3><div class="sub">${esc(u.src)}</div>`;
+  if ((n.kind === "figure" || n.kind === "table") && !u.images && !u.rows.length) h += `<div class="empty">No image or table body found for this float.</div>`;
+  box.innerHTML = h;
+}
+function zoom(html) { $("#lightbox").innerHTML = html; $("#lightbox").classList.add("open"); }
+function gallery() {
+  const floats = G.nodes.filter((n) => n.kind === "figure" || n.kind === "table");
+  const card = (n) => {
+    const refs = (inc.get(n.id) || []).length;
+    const thumb = n.images ? `<img loading="lazy" alt="" src="${imgUrl(n.id, 0)}">` : (n.kind === "table" ? "Table — open to view" : "no image");
+    return `<div class="card${refs ? "" : " orphan"}" data-go="${esc(n.id)}"><div class="thumb">${thumb}</div>`
+      + `<div class="cap"><b>${esc(n.title)}</b><small>${esc(n.file)}:${esc(n.line)} · ${refs ? "referenced ×" + refs : "never referenced"}</small></div></div>`;
+  };
+  const part = (title, list) => list.length ? `<h3>${title} (${list.length})</h3>` + list.map(card).join("") : "";
+  $("#gallery").innerHTML = `<div class="bar"><h2>Figures and tables · ${esc(G.paper)} · ${esc(G.sha)}</h2><button data-close>Close (Esc)</button></div>`
+    + `<div class="grid">${part("Paper", floats.filter((n) => n.main))}${part("Supporting Information", floats.filter((n) => !n.main))}</div>`;
+  $("#gallery").classList.add("open");
+}
+function select(id, scroll) {
+  selected = id;
+  if (id) {
+    for (let p = byId.get(id).parent; p; p = byId.get(p).parent) setCollapsed(p, false);
+    detail(id);
+    if (scroll) elOf.get(id)?.scrollIntoView({block: "center", behavior: "smooth"});
+  } else overview();
+  history.replaceState(null, "", id ? "#" + id : location.pathname);
+  render();
+}
+
+// ---- folding and filtering
+function setCollapsed(id, on) {
+  if (on) collapsed.add(id); else collapsed.delete(id);
+  boxOf.get(id)?.classList.toggle("collapsed", on);
+  store.set("pg-collapsed-" + G.paper, JSON.stringify([...collapsed]));
+  const anyOpen = [...boxOf.keys()].some((k) => !collapsed.has(k));
+  $("#fold").textContent = anyOpen ? "Collapse all" : "Expand all";
 }
 function applyFilter() {
-  const q = $("#q").value.trim().toLowerCase(), issues = $("#issues").checked;
-  for (const [id, el] of elOf) {
-    if (!el.classList.contains("chip")) continue;
-    const n = byId.get(id);
-    const hit = !q || [n.title, n.label, n.id, ...n.cites].some((s) => String(s ?? "").toLowerCase().includes(q));
-    const iss = !issues || n.findings.length || n.todos.length;
-    el.classList.toggle("hidden", !(hit && iss));
+  const q = $("#q").value.trim().toLowerCase(), issues = $("#issues").getAttribute("aria-pressed") === "true";
+  const active = !!q || issues;
+  $("#col-main").parentElement.classList.toggle("filtering", active);
+  const hit = (n) => (!q || [n.title, n.label, n.id, ...n.cites].some((s) => String(s ?? "").toLowerCase().includes(q)))
+    && (!issues || n.findings.length || n.todos.length);
+  const visit = (n) => {
+    if (n.kind !== "section") { const ok = hit(n); elOf.get(n.id)?.classList.toggle("hidden", !ok); return ok; }
+    let any = false;
+    for (const k of kids(n.id)) any = visit(k) || any;
+    const ok = !active || any || hit(n);
+    boxOf.get(n.id)?.classList.toggle("hidden", !ok);
+    return ok;
+  };
+  for (const n of G.nodes) if (!n.parent) visit(n);
+}
+function toggle(btn) { const on = btn.getAttribute("aria-pressed") !== "true"; btn.setAttribute("aria-pressed", on); return on; }
+
+// ---- data
+async function load(first) {
+  const text = await (await fetch("api/graph", {cache: "no-store"})).text();
+  if (text === raw) return;
+  raw = text;
+  G = JSON.parse(text);
+  updated = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  if (first) {
+    try { for (const id of JSON.parse(store.get("pg-collapsed-" + G.paper) || "[]")) collapsed.add(id); } catch { /* ignore */ }
+    const want = decodeURIComponent(location.hash.slice(1));
+    if (G.nodes.some((n) => n.id === want)) selected = want;
   }
-  drawEdges();
-}
-async function load() {
-  const r = await fetch("api/graph", {cache: "no-store"});
-  G = await r.json();
   build();
+  if (selected) detail(selected); else overview();
+  if (first && selected) elOf.get(selected)?.scrollIntoView({block: "center"});
+  setCollapsed("", false);
 }
-document.addEventListener("click", (e) => {
-  const go = e.target.closest("[data-go]");
-  if (go) { select(go.dataset.go); elOf.get(go.dataset.go)?.scrollIntoView({block: "center", behavior: "smooth"}); return; }
-  if (!e.target.closest("aside") && !e.target.closest("header")) clearSel();
+
+tree.addEventListener("click", (e) => {
+  const caret = e.target.closest(".caret"), head = e.target.closest(".head"), c = e.target.closest(".chip");
+  if (c) return select(c.dataset.id);
+  if (head) {
+    const id = head.dataset.id;
+    if (caret || selected === id) { setCollapsed(id, !collapsed.has(id)); render(); if (caret) return; }
+    return select(id);
+  }
+  if (selected) select(null);
 });
-$("#q").addEventListener("input", applyFilter);
-$("#issues").addEventListener("change", applyFilter);
-$("#reload").addEventListener("click", load);
-window.addEventListener("resize", () => G && drawEdges());
-load().catch((e) => { $("#tree").innerHTML = `<p class="empty">Could not load the graph: ${esc(e)}</p>`; });
+tree.addEventListener("mouseover", (e) => {
+  const el = e.target.closest(".chip, .head"), id = el ? el.dataset.id : null;
+  if (id !== hovered) { hovered = id; render(); }
+});
+tree.addEventListener("mouseleave", () => { if (hovered) { hovered = null; render(); } });
+$("#detail").addEventListener("click", (e) => {
+  if (e.target.closest("[data-overview]")) return select(null);
+  if (e.target.matches("img.shot")) return zoom(`<img alt="" src="${e.target.src}">`);
+  if (e.target.closest("[data-zoom-table]")) return zoom($("#extra .tablewrap").outerHTML);
+  const go = e.target.closest("[data-go]");
+  if (go) select(go.dataset.go, true);
+});
+$("#detail").addEventListener("mouseover", (e) => {
+  const go = e.target.closest("[data-go]"), id = go ? go.dataset.go : null;
+  if (id !== hovered) { hovered = id; render(); }
+});
+$("#detail").addEventListener("mouseleave", () => { if (hovered) { hovered = null; render(); } });
+$("#q").addEventListener("input", () => { applyFilter(); render(); });
+$("#issues").addEventListener("click", (e) => { toggle(e.currentTarget); applyFilter(); render(); });
+$("#links").addEventListener("click", (e) => { showAll = toggle(e.currentTarget); store.set("pg-links", showAll ? "1" : ""); render(); });
+$("#compact").addEventListener("click", (e) => { const on = toggle(e.currentTarget); document.body.classList.toggle("compact", on); store.set("pg-compact", on ? "1" : ""); render(); });
+$("#fold").addEventListener("click", () => {
+  const anyOpen = [...boxOf.keys()].some((k) => !collapsed.has(k));
+  for (const id of boxOf.keys()) setCollapsed(id, anyOpen);
+  render();
+});
+$("#figs").addEventListener("click", gallery);
+$("#gallery").addEventListener("click", (e) => {
+  const go = e.target.closest("[data-go]");
+  if (go || e.target.closest("[data-close]")) $("#gallery").classList.remove("open");
+  if (go) select(go.dataset.go, true);
+});
+$("#lightbox").addEventListener("click", (e) => { if (!e.target.closest(".tablewrap")) $("#lightbox").classList.remove("open"); });
+document.addEventListener("error", (e) => {      // a PDF that could not be rasterised: show it in a frame
+  const img = e.target;
+  if (img.tagName !== "IMG" || !img.src.includes("api/image") || img.dataset.failed) return;
+  img.dataset.failed = "1";
+  if (img.classList.contains("shot")) { const f = document.createElement("iframe"); f.className = "shot"; f.src = img.src; img.replaceWith(f); }
+  else img.replaceWith(document.createTextNode("preview unavailable"));
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.querySelector(".overlay.open")) {
+    for (const o of document.querySelectorAll(".overlay.open")) o.classList.remove("open");
+    return;
+  }
+  if (e.key === "/" && document.activeElement !== $("#q")) { e.preventDefault(); $("#q").focus(); $("#q").select(); }
+  else if (e.key === "Escape") {
+    if ($("#q").value) { $("#q").value = ""; applyFilter(); render(); }
+    else if (selected) select(null);
+    $("#q").blur();
+  }
+});
+let resizeTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => G && drawEdges(), 80); });
+if (store.get("pg-links")) { showAll = true; $("#links").setAttribute("aria-pressed", "true"); }
+if (store.get("pg-compact")) { document.body.classList.add("compact"); $("#compact").setAttribute("aria-pressed", "true"); }
+load(true).catch((e) => { $("#detail").innerHTML = `<p class="empty">Could not load the graph: ${esc(e)}</p>`; });
+setInterval(() => { if (!document.hidden) load(false).catch(() => {}); }, 60000);
 </script>
 </body>
 </html>

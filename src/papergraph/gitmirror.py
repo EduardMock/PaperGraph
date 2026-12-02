@@ -104,6 +104,19 @@ class Mirror:
             raise RuntimeError(f"git show failed: {_redact(err.strip())}")
         return r.stdout.decode("utf-8", errors="replace")
 
+    def read_bytes(self, sha: str, relpath: str) -> bytes:
+        """Raw content of a file at `sha` (figures); FileNotFoundError when absent."""
+        r = subprocess.run(["git", "--git-dir", str(self.path), "cat-file", "blob", f"{sha}:{relpath}"],
+                           capture_output=True, env=_ENV)
+        if r.returncode != 0:
+            raise FileNotFoundError(relpath)
+        return r.stdout
+
+    def ls(self, sha: str) -> list[str]:
+        """All file paths in the tree at `sha`."""
+        return _run(["git", "--git-dir", str(self.path), "ls-tree", "-r", "--name-only", "-z", sha],
+                    ).stdout.decode("utf-8", errors="replace").split("\0")[:-1]
+
     def log(self, branch: str, limit: int = 300) -> list[CommitInfo]:
         fmt = _FS.join(["%H", "%P", "%an", "%cn", "%cI", "%B"]) + _RS
         out = self._git(

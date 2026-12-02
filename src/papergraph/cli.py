@@ -161,7 +161,8 @@ def _main(a: argparse.Namespace) -> int:
         if not path.is_file():
             print(f"papergraph: {a.key}: no database at {path}; run sync first", file=sys.stderr)
             return 2
-        return serve(path, cfg.papers[a.key], a.host, a.port)
+        return serve(path, cfg.papers[a.key], a.host, a.port, Mirror(cfg.mirror_path(a.key)),
+                     cfg.state_dir / "cache" / "preview")
     conn = connect(cfg.db_path(a.key))
     try:
         return _QUERIES[a.command](conn, a)

@@ -23,3 +23,7 @@ def test_to_plain_display_math():
 def test_line_break_is_not_display_math():
     out = to_plain(r"a \\[2pt] b then \[ x \] c")
     assert "b then" in out and "[equation]" in out
+
+
+def test_text_wrappers_keep_their_argument():
+    assert to_plain(r"Bonds in \texttt{mmbw\_ph} and \mbox{C--N} are kept.") == "Bonds in mmbw_ph and C–N are kept."

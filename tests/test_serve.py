@@ -64,3 +64,39 @@ def test_server_serves_page_and_json(tmp_path, synced, paper):
         server.shutdown()
         server.server_close()
     assert server.server_address[0] == "127.0.0.1"
+
+
+def test_table_rows_parsed():
+    from papergraph.preview import table_rows
+    tex = ("\\begin{table}\\caption{T}\n\\begin{tabular}{l r}\n\\toprule\nToken & Count \\\\\n\\midrule\n"
+           "\\texttt{a\\_b} & 3 \\\\[2pt]\n\\multicolumn{2}{l}{R\\&D total} \\\\\n\\bottomrule\n\\end{tabular}\\end{table}")
+    assert table_rows(tex) == [["Token", "Count"], ["a_b", "3"], ["R&D total"]]
+    assert table_rows("no table here") == []
+
+
+def test_resolve_graphic():
+    from papergraph.preview import resolve_graphic
+    tree = ["main.tex", "figures/pep.pdf", "figures/pep.png", "old/pep.pdf", "figures/map.pdf"]
+    assert resolve_graphic("pep", tree) == "figures/pep.png"
+    assert resolve_graphic("figures/map", tree) == "figures/map.pdf"
+    assert resolve_graphic("figures/pep.pdf", tree) == "figures/pep.pdf"
+    assert resolve_graphic("missing", tree) is None
+
+
+def test_unit_and_image_endpoints(cfg):
+    from papergraph.db import connect
+    from papergraph.gitmirror import Mirror
+    from papergraph.serve import image_data, unit_data
+    from papergraph.sync import sync_paper
+    sync_paper(cfg, "MINI")
+    conn = connect(cfg.db_path("MINI"))
+    mirror, paper = Mirror(cfg.mirror_path("MINI")), cfg.papers["MINI"]
+    fig = [u for u in current_units(conn, "figure") if u["file"] == "main.tex"][0]
+    para = [u for u in current_units(conn, "paragraph") if u["file"] == "main.tex"][0]
+    u = unit_data(conn, paper, fig["id"], mirror)
+    assert u["caption"] == "Peptide map. Colours mark clusters." and u["images"] == 1 and u["src"] == "a/plot.py"
+    assert "We show two results" in unit_data(conn, paper, para["id"], mirror)["text"]
+    assert unit_data(conn, paper, "nope", mirror) is None
+    assert image_data(conn, fig["id"], 0, mirror, None) is None          # figures/pep.pdf is not in the repo
+    assert image_data(conn, fig["id"], 5, mirror, None) is None
+    conn.close()

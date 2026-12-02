@@ -17,6 +17,8 @@ _DISPLAY_MATH = re.compile(
     r"|\\begin\s*\{(" + _DISPLAY_ENVS + r")(\*?)\}.*?\\end\s*\{\1\2\}", re.S)
 _INLINE_MATH = re.compile(r"(\$[^$]+\$)")
 _LEFTOVER = re.compile(r"\\\\|\\[A-Za-z@]+\*?|\\.|[&{}]")
+# pylatexenc drops the argument of these; they only style or box their text
+_TEXT_WRAPPERS = re.compile(r"\\(?:texttt|mbox|hbox|textsf|textrm|textup|textnormal|textmd)\s*(?=\{)")
 _AMP = "\ue000"  # stands in for an escaped ampersand while alignment marks are removed
 EQUATION = "[equation]"
 
@@ -40,7 +42,7 @@ def _clean(text: str) -> str:
 def to_plain(tex: str) -> str:
     """Plain text of a LaTeX fragment: display math becomes [equation], inline $...$ is kept verbatim."""
     stripped = _REFS.sub("", tex).replace("~", " ").replace("\\&", _AMP)
-    stripped = _DISPLAY_MATH.sub(f" {EQUATION} ", stripped)
+    stripped = _TEXT_WRAPPERS.sub("", _DISPLAY_MATH.sub(f" {EQUATION} ", stripped))
     try:
         out = LatexNodes2Text(math_mode="verbatim").latex_to_text(stripped)
     except Exception:
