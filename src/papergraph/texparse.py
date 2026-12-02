@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from papergraph.sentences import split_sentences
+from papergraph.sentences import DISPLAY_ENVS, split_sentences
 from papergraph.texlex import LexResult, Span, lex, line_of
 
 
@@ -62,12 +62,26 @@ _BEGIN_DOC = re.compile(r"\\begin\s*\{document\}")
 _END_DOC = re.compile(r"\\end\s*\{document\}")
 _HEADING = re.compile(r"\\((?:sub){0,2})section(\*?)\s*\{")
 _LABEL = re.compile(r"\\label\s*\{([^{}\n]*)\}")
-_LABEL_AFTER_HEADING = re.compile(r"\s*\\label\s*\{([^{}\n]*)\}")
+_LABEL_AFTER_HEADING = re.compile(r"[ \t]*(?:\n[ \t]*)?\\label\s*\{([^{}\n]*)\}")
 _FLOAT_BEGIN = re.compile(r"\\begin\s*\{(figure|table)(\*?)\}")
 _GRAPHICS = re.compile(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}")
 _CAPTION = re.compile(r"\\caption\s*(?:\[[^\]]*\])?\s*\{")
 _SRC = re.compile(r"\s*src:\s*(\S+)")
 _COMMAND = re.compile(r"\\[A-Za-z@]+\*?|\\.")
+# Display math atoms; a chunk made only of these (and \label) is not a paragraph.
+_DISPLAY_ATOM = re.compile(
+    r"\\begin\s*\{(" + "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS)) + r")\}.*?\\end\s*\{\1\}"
+    r"|\\\[.*?\\\]|\$\$.*?\$\$",
+    re.S,
+)
+# Commands that carry no prose, with the number of brace arguments they take.
+_NO_PROSE = {
+    "footnotetext": 1, "bibliography": 1, "bibliographystyle": 1, "label": 1, "vspace": 1, "hspace": 1,
+    "thispagestyle": 1, "pagestyle": 1, "maketitle": 0, "noindent": 0, "clearpage": 0, "newpage": 0,
+    "appendix": 0, "tableofcontents": 0, "centering": 0, "smallskip": 0, "medskip": 0, "bigskip": 0,
+}
+_ARG_OPEN = re.compile(r"\s*(?:\[[^\]]*\])?\s*\{")
+_NO_PROSE_CMD = re.compile(r"\\(" + "|".join(_NO_PROSE) + r")\b\*?")
 
 
 def parse_tex(source: str, file: str, abstract_macro: str | None = None) -> ParsedDoc:
@@ -101,7 +115,7 @@ def parse_tex(source: str, file: str, abstract_macro: str | None = None) -> Pars
         macro = re.compile(r"\\" + re.escape(abstract_macro) + r"\s*\{")
         am = macro.search(m, body.start, limit)
         if am:
-            close = _match_brace(m, am.end() - 1, body.end)
+            close = _match_brace(m, am.end() - 1, limit)
             inner = Span(am.end(), close if close is not None else limit)
             trimmed = _trim(m, inner)
             blocks.append(block("abstract", trimmed or inner, split_sentences(m, inner), None))
@@ -269,13 +283,24 @@ def _close_run(m: str, run: Span, out: list[Span]) -> None:
 
 
 def _has_prose(text: str) -> bool:
-    """Whether text holds a letter or digit outside every command name and brace group."""
-    depth = 0
-    for c in _COMMAND.sub(" ", text):
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth = max(0, depth - 1)
-        elif depth == 0 and c.isalnum():
-            return True
-    return False
+    """Whether text holds prose: letters left after removing display math and known no-prose commands.
+
+    Only the arguments of the commands in ``_NO_PROSE`` are discarded; an argument whose
+    brace never closes keeps the rest of the text, so an unbalanced brace cannot drop prose.
+    """
+    text = _DISPLAY_ATOM.sub(" ", text)
+    kept: list[str] = []
+    pos = 0
+    for cm in _NO_PROSE_CMD.finditer(text):
+        if cm.start() < pos:
+            continue
+        kept.append(text[pos:cm.start()])
+        pos = cm.end()
+        for _ in range(_NO_PROSE[cm.group(1)]):
+            om = _ARG_OPEN.match(text, pos)
+            close = _match_brace(text, om.end() - 1, len(text)) if om else None
+            if close is None:
+                break
+            pos = close + 1
+    kept.append(text[pos:])
+    return any(c.isalnum() for c in _COMMAND.sub(" ", "".join(kept)))
