@@ -1,4 +1,4 @@
-"""Command line: `papergraph sync|todos|search|dismiss|show|check`."""
+"""Command line: `papergraph sync|todos|search|dismiss|show|check|serve`."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,7 @@ from papergraph.config import Config, load_config
 from papergraph.db import connect
 from papergraph.gitmirror import Mirror
 from papergraph.invariants import check_invariants
+from papergraph.serve import DEFAULT_PORT, serve
 from papergraph.store import current_sentences, current_units, search
 from papergraph.sync import Locked, actor, sync_paper
 
@@ -37,6 +38,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("key")
     s.add_argument("fp")
     s.add_argument("--reason", required=True)
+    s = sub.add_parser("serve", help="read-only graph page for an SSH tunnel")
+    s.add_argument("key")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"default {DEFAULT_PORT}; 0 = any free port")
     s = sub.add_parser("show", help="unit and sentence ids covering FILE:LINE")
     s.add_argument("key")
     s.add_argument("location")
@@ -151,6 +156,13 @@ def _main(a: argparse.Namespace) -> int:
         return _sync(cfg, a)
     if a.command == "check":
         return _check(cfg, a)
+    if a.command == "serve":
+        path = cfg.db_path(a.key)
+        if not path.is_file():
+            print(f"papergraph: {a.key}: no database at {path}; run sync first", file=sys.stderr)
+            return 2
+        return serve(path, cfg.papers[a.key], a.host, a.port, Mirror(cfg.mirror_path(a.key)),
+                     cfg.state_dir / "cache" / "preview")
     conn = connect(cfg.db_path(a.key))
     try:
         return _QUERIES[a.command](conn, a)

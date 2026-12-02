@@ -18,6 +18,9 @@ test = ["pytest"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+papergraph = ["web/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["acceptance: real-paper tests (need state/fixtures/, run with -m acceptance)"]
