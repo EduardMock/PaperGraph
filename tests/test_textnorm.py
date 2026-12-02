@@ -27,3 +27,11 @@ def test_line_break_is_not_display_math():
 
 def test_text_wrappers_keep_their_argument():
     assert to_plain(r"Bonds in \texttt{mmbw\_ph} and \mbox{C--N} are kept.") == "Bonds in mmbw_ph and C–N are kept."
+
+
+def test_author_text_macros_are_written_out():
+    from papergraph.textnorm import text_macros
+    src = "\\newcommand{\\pcc}{SeedSort}\n\\newcommand{\\TODO}[1]{\\textbf{#1}}\n\\renewcommand{\\figurename}{\\small{Fig.}}\n"
+    macros = text_macros(src)
+    assert macros == {"pcc": "SeedSort"}
+    assert to_plain(r"Here we present \pcc{}, a toolkit; \pcc treats \pccx as unknown.", macros) == "Here we present SeedSort, a toolkit; SeedSort treats as unknown."

@@ -25,7 +25,7 @@ _REF_CMD = re.compile(r"\\(?:cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|label)\*?
 _YAML_SPECIAL = re.compile(r"[:#\[\]{},&*!|>'\"%@`]")
 _YAML_PLAIN_WORDS = {"", "true", "false", "yes", "no", "on", "off", "null", "~"}
 _NUMBERISH = re.compile(r"^(?:[-+.\d][\d._eE+-]*|[-+]?0[xXoObB][0-9a-fA-F_]+|[-+]?\.(?:inf|nan))$", re.I)
-_REPORTS = (("check", "Check"), ("todos", "Todos"), ("dormant", "Dormant"), ("words", "Words"))
+_REPORTS = (("check", "Check"), ("todos", "Todos"), ("dormant", "Dormant"), ("words", "Words"), ("marks", "Marks"))
 
 
 # ---------------------------------------------------------------- text helpers
@@ -176,6 +176,11 @@ class _View:
             "SELECT * FROM findings WHERE status IN ('open', 'dismissed') ORDER BY file, line, rule, fp").fetchall()
         snap = current_snapshot(conn)
         self.sha = snap["sha"][:7] if snap is not None else ""
+        try:
+            self.flags = conn.execute("SELECT owner_id, flag FROM flags ORDER BY owner_id").fetchall()
+            self.links = conn.execute("SELECT id, src, dst, label FROM user_links ORDER BY id").fetchall()
+        except sqlite3.OperationalError:   # a database from before these tables
+            self.flags, self.links = [], []
 
     def rendered(self, kinds: tuple[str, ...]) -> list[sqlite3.Row]:
         return [self.by_id[uid] for uid in self.paths if self.by_id[uid]["kind"] in kinds]
@@ -373,6 +378,29 @@ def _words(v: _View, sections: list[sqlite3.Row]) -> str:
 
 # ---------------------------------------------------------------- public API
 
+def _marks(v: _View) -> str:
+    """The user's flags and links, made in the viewer."""
+    def where(uid: str) -> list[object]:
+        u = v.by_id.get(uid)
+        if u is None:
+            return [uid, "", "", ""]
+        if u["kind"] == "section":
+            what = _plain(u["title"]) or u["slug"]
+        elif u["kind"] in _FLOAT_KINDS:
+            what = v.float_name(u)
+        else:
+            what = _first_words(u["text_plain"])
+        sec = u if u["kind"] == "section" else v.by_id.get(u["parent_id"])
+        status = "" if u["retired_snapshot"] is None else "removed"
+        return [uid, u["kind"], v.section_link(sec) if sec is not None and sec["kind"] == "section" else "", what + (f" ({status})" if status else "")]
+    lines = _report_head(v, "Marks") + ["## Flags", ""]
+    flags = [where(f["owner_id"]) + [f["flag"]] for f in v.flags]
+    lines += _table(["Id", "Kind", "Section", "Item", "Flag"], flags) if flags else ["None."]
+    links = [[k["id"]] + where(k["src"])[3:] + where(k["dst"])[3:] + [_safe(k["label"])] for k in v.links]
+    lines += ["", "## Links", ""] + (_table(["Id", "From", "To", "Label"], links) if links else ["None."])
+    return _doc(lines)
+
+
 def render_vault(conn: sqlite3.Connection, paper: PaperConfig) -> dict[str, str]:
     v = _View(conn, paper)
     sections = v.rendered(("section",))
@@ -385,6 +413,7 @@ def render_vault(conn: sqlite3.Connection, paper: PaperConfig) -> dict[str, str]
     files["reports/todos.md"] = _todos(v)
     files["reports/dormant.md"] = _dormant(v)
     files["reports/words.md"] = _words(v, sections)
+    files["reports/marks.md"] = _marks(v)
     return files
 
 

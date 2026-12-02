@@ -19,7 +19,7 @@ from papergraph.identity import Item, match_items
 from papergraph.texitems import extract_dormant, extract_refs, extract_todos
 from papergraph.texlex import line_of
 from papergraph.texparse import ParsedDoc
-from papergraph.textnorm import count_words, normalize, text_hash, to_plain
+from papergraph.textnorm import count_words, normalize, text_hash, text_macros, to_plain
 
 if TYPE_CHECKING:
     from papergraph.commands import SyncSnapshot
@@ -58,19 +58,20 @@ def slugify(label: str | None, title: str) -> str:
 
 def _doc_units(di: int, doc: ParsedDoc) -> list[_Unit]:
     lx, m = doc.lex, doc.lex.masked
+    macros = text_macros(lx.source)
     sk = lambda i: None if i is None else f"{di}:s{i}"
     end_line = lambda sp: line_of(lx, max(sp.start, sp.end - 1))
     units: list[_Unit] = []
     words = [0] * len(doc.sections)
     for bi, b in enumerate(doc.blocks):
         tex = m[b.span.start:b.span.end]
-        n = count_words(tex)
+        n = count_words(tex, macros)
         if b.section is not None and b.kind in ("paragraph", "abstract"):
             words[b.section] += n
         units.append(_Unit(f"{di}:b{bi}", sk(b.section), None, {
             "kind": b.kind, "start_off": b.span.start, "end_off": b.span.end, "line_start": b.line_start,
             "line_end": b.line_end, "title": None, "label": None, "level": None, "text_hash": text_hash(tex),
-            "text_plain": to_plain(tex), "words": n, "extra": None}))
+            "text_plain": to_plain(tex, macros), "words": n, "extra": None}))
     for i, s in enumerate(doc.sections):
         units.append(_Unit(sk(i), sk(s.parent), slugify(s.label, s.title), {
             "kind": "section", "start_off": s.span.start, "end_off": s.span.end, "line_start": s.line,
@@ -151,7 +152,7 @@ def apply_snapshot(conn: sqlite3.Connection, seq: int, cmd: SyncSnapshot) -> Sna
     # Sentences: one call, group = id of the (new) unit they sit in.
     sents: list[tuple[str, dict]] = []
     for di, d in enumerate(cmd.docs):
-        lx = d.lex
+        lx, macros = d.lex, text_macros(d.lex.source)
         for bi, b in enumerate(d.blocks):
             label = d.sections[b.section].label if b.section is not None else None
             for si, sp in enumerate(b.sentences):
@@ -160,7 +161,7 @@ def apply_snapshot(conn: sqlite3.Connection, seq: int, cmd: SyncSnapshot) -> Sna
                 tex = lx.masked[sp.start:sp.end]
                 sents.append((f"{di}:b{bi}:{si}", {
                     "unit_id": uid[f"{di}:b{bi}"], "ord": si, "start_off": sp.start, "end_off": sp.end,
-                    "line": line, "text_hash": text_hash(tex), "text_plain": to_plain(tex),
+                    "line": line, "text_hash": text_hash(tex), "text_plain": to_plain(tex, macros),
                     "anchor_exact": a.exact, "anchor_prefix": a.prefix, "anchor_suffix": a.suffix}))
     old = [Item(r["id"], r["text_hash"], normalize(r["text_plain"]), r["unit_id"], i) for i, r in enumerate(old_sents)]
     new_order = sorted(sents, key=lambda kr: (*unit_ord[kr[1]["unit_id"]], kr[1]["ord"]))
@@ -241,6 +242,22 @@ def _ref_owner(d: ParsedDoc, di: int, offset: int, block: int | None,
         if s.span.start <= offset < s.span.end:
             found = uid[f"{di}:s{i}"]
     return found
+
+
+def refresh_text(conn: sqlite3.Connection, docs: tuple[ParsedDoc, ...] | list[ParsedDoc]) -> None:
+    """Recompute the derived plain text and word counts of the live rows from `docs`, which must be
+    the parse of the current snapshot. Ids, hashes and offsets are untouched. Does not commit."""
+    for di, d in enumerate(docs):
+        macros, m = text_macros(d.lex.source), d.lex.masked
+        for u in _doc_units(di, d):
+            f = u.row
+            conn.execute("UPDATE units SET text_plain=?, words=? WHERE file=? AND kind=? AND start_off=? "
+                         "AND retired_snapshot IS NULL", (f["text_plain"], f["words"], d.file, f["kind"], f["start_off"]))
+        for b in d.blocks:
+            for sp in b.sentences:
+                conn.execute("UPDATE sentences SET text_plain=? WHERE start_off=? AND end_off=? AND retired_snapshot IS NULL "
+                             "AND unit_id IN (SELECT id FROM units WHERE file=? AND retired_snapshot IS NULL)",
+                             (to_plain(m[sp.start:sp.end], macros), sp.start, sp.end, d.file))
 
 
 def last_stats(conn: sqlite3.Connection) -> SnapshotStats | None:

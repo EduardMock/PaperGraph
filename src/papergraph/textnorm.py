@@ -21,6 +21,9 @@ _LEFTOVER = re.compile(r"\\\\|\\[A-Za-z@]+\*?|\\.|[&{}]")
 _TEXT_WRAPPERS = re.compile(r"\\(?:texttt|mbox|hbox|textsf|textrm|textup|textnormal|textmd)\s*(?=\{)")
 _AMP = "\ue000"  # stands in for an escaped ampersand while alignment marks are removed
 EQUATION = "[equation]"
+TEXT_VERSION = "2"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
+_TEXT_MACRO = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\([A-Za-z]+)\}?\s*\{([^{}\\%\n]*)\}")
+_MACRO_USE = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])(?:\{\})?")
 
 logging.getLogger("pylatexenc").setLevel(logging.ERROR)
 
@@ -39,8 +42,17 @@ def _clean(text: str) -> str:
     return "".join(p if i % 2 else _LEFTOVER.sub(" ", p) for i, p in enumerate(parts))
 
 
-def to_plain(tex: str) -> str:
-    """Plain text of a LaTeX fragment: display math becomes [equation], inline $...$ is kept verbatim."""
+def text_macros(source: str) -> dict[str, str]:
+    """The author's own text shorthands: zero-argument \\newcommand definitions whose body is plain text,
+    such as a tool name. Returned as name -> text."""
+    return {m.group(1): m.group(2).strip() for m in _TEXT_MACRO.finditer(source)}
+
+
+def to_plain(tex: str, macros: dict[str, str] | None = None) -> str:
+    """Plain text of a LaTeX fragment: display math becomes [equation], inline $...$ is kept verbatim.
+    `macros` (see text_macros) are written out, so a name defined as a shorthand does not vanish."""
+    if macros:
+        tex = _MACRO_USE.sub(lambda m: macros.get(m.group(1), m.group(0)), tex)
     stripped = _REFS.sub("", tex).replace("~", " ").replace("\\&", _AMP)
     stripped = _TEXT_WRAPPERS.sub("", _DISPLAY_MATH.sub(f" {EQUATION} ", stripped))
     try:
@@ -50,5 +62,5 @@ def to_plain(tex: str) -> str:
     return normalize(_clean(out).replace(_AMP, "&"))
 
 
-def count_words(tex: str) -> int:
-    return sum(1 for tok in to_plain(tex).split() if any(ch.isalnum() for ch in tok))
+def count_words(tex: str, macros: dict[str, str] | None = None) -> int:
+    return sum(1 for tok in to_plain(tex, macros).split() if any(ch.isalnum() for ch in tok))

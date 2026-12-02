@@ -20,7 +20,7 @@
   }
 }
 * { box-sizing: border-box; }
-html { scroll-padding-top: 64px; }
+html { scroll-padding-top: calc(var(--hh, 49px) + 16px); }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border);
@@ -92,8 +92,53 @@ body.compact .chip.paragraph .t { display: none; }
 .sel { outline: 2px solid var(--accent); outline-offset: 1px; }
 #canvas.focus .chip:not(.near):not(.sel) { opacity: .32; }
 .hidden { display: none !important; }
+:root { --user: #e2702a; }
+.flagged { background: color-mix(in srgb, var(--f) 20%, var(--chip)) !important; border-color: var(--f) !important; }
+.head.flagged { background: color-mix(in srgb, var(--f) 16%, transparent) !important; }
+#edges path.user { stroke: var(--user); stroke-width: 1.8; }
+#edges text { font-size: 10.5px; fill: var(--user); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--bg); }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+#banner { display: none; width: 100%; padding: 5px 10px; border-radius: 6px; background: var(--user); color: #fff; }
+#banner.on { display: block; }
+.view { padding: 14px 16px 60px; min-width: 0; }
+.flagrow { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 2px; }
+.flagrow button { padding: 2px 8px; font-size: 12px; border-color: var(--f, var(--border)); }
+.flagrow button[aria-pressed="true"] { background: color-mix(in srgb, var(--f) 30%, var(--chip)); font-weight: 600; }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--band); font-size: 11.5px; cursor: pointer; margin: 0 4px 4px 0; }
+.pill:hover { background: var(--accent-soft); }
+.x { margin-left: auto; padding: 0 6px; border: 0; background: none; color: var(--muted); }
+.bal { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 70px; gap: 6px 10px; align-items: center; margin-bottom: 22px; }
+.bal .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.bal .bar { display: flex; height: 20px; border-radius: 5px; overflow: hidden; background: var(--band); }
+.bal .bar i { display: block; min-width: 2px; background: var(--bar); border-right: 1px solid var(--bg); cursor: pointer; }
+.bal .bar i:hover, .bal .bar i.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bal .bar i.error { background: var(--err); } .bal .bar i.warn { background: var(--warn); }
+.bal .num { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.bal .num.over { color: var(--warn); font-weight: 600; }
+table.m { border-collapse: collapse; font-size: 12px; }
+table.m th, table.m td { padding: 4px 8px; border: 1px solid var(--border); text-align: center; }
+table.m th { background: var(--band); font-weight: 600; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.m th.row { text-align: left; max-width: 260px; cursor: pointer; position: sticky; left: 0; }
+table.m td.hit { cursor: pointer; background: color-mix(in srgb, var(--accent) calc(var(--n) * 18%), var(--panel)); font-weight: 600; }
+table.m tr.unused th.row { color: var(--err); }
+.scroll { overflow: auto; max-width: 100%; }
+table.r { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+table.r td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.r tr { cursor: pointer; } table.r tr:hover, table.r tr.sel { background: var(--accent-soft); }
+table.r .k { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; text-align: center;
+  background: var(--band); color: var(--muted); margin-right: 3px; }
+.badge.ok { background: color-mix(in srgb, var(--fig) 25%, var(--panel)); color: var(--fg); }
+.badge.bad { background: color-mix(in srgb, var(--err) 25%, var(--panel)); color: var(--fg); }
+.passage { margin: 6px 0; padding: 8px; border-radius: 6px; background: var(--bg); line-height: 1.45; }
+.passage small { display: block; color: var(--muted); margin-bottom: 3px; }
+#pq { width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
+.ctx { display: block; }
 
-aside { position: sticky; top: 49px; height: calc(100vh - 49px); overflow: auto; padding: 14px 16px 40px;
+aside { position: sticky; top: var(--hh, 49px); height: calc(100vh - var(--hh, 49px)); overflow: auto; padding: 14px 16px 40px;
   border-left: 1px solid var(--border); background: var(--panel); }
 aside h2 { font-size: 14px; margin: 0 0 4px; overflow-wrap: anywhere; }
 aside .sub { color: var(--muted); margin-bottom: 8px; overflow-wrap: anywhere; }
@@ -107,6 +152,15 @@ aside li small { color: var(--muted); display: block; }
 aside pre { white-space: pre-wrap; background: var(--bg); padding: 8px; border-radius: 6px; margin: 0; font: inherit; }
 aside .back { margin-bottom: 10px; }
 .empty { color: var(--muted); }
+#note { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+  color: var(--fg); font: inherit; line-height: 1.45; resize: vertical; }
+#note:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.noterow { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.noterow .sub { margin: 0; }
+a.btn { display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px;
+  color: var(--fg); text-decoration: none; background: var(--bg); }
+a.btn:hover, button:disabled:hover { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
 .shot { display: block; width: 100%; margin: 6px 0; border: 1px solid var(--border); border-radius: 8px;
   background: #fff; cursor: zoom-in; }
 iframe.shot { height: 420px; cursor: auto; }
@@ -151,6 +205,7 @@ kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid va
 <body>
 <header>
   <h1 id="title">PaperGraph</h1>
+  <span class="seg" id="views"><button data-view="map" aria-pressed="true">Map</button><button data-view="balance">Balance</button><button data-view="refs">References</button></span>
   <input type="search" id="q" placeholder="Filter: words, label, cite key, id   ( / )">
   <button id="issues" aria-pressed="false" title="Show only items with findings or todos">Issues only</button>
   <button id="links" aria-pressed="false" title="Draw every link, not only those of the hovered or selected item">All links</button>
@@ -158,6 +213,7 @@ kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid va
   <button id="fold" title="Collapse or expand all sections">Collapse all</button>
   <button id="figs" title="All figures and tables of the current version">Figures &amp; tables</button>
   <div class="stats" id="stats"></div>
+  <div id="banner"></div>
 </header>
 <main>
   <div id="canvas">
@@ -165,6 +221,8 @@ kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid va
     <div id="col-main"></div>
     <div id="col-si"></div>
   </div>
+  <div class="view hidden" id="balance"></div>
+  <div class="view hidden" id="refs"></div>
   <aside id="detail"></aside>
 </main>
 <div class="overlay" id="gallery"></div>
@@ -172,8 +230,23 @@ kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid va
 <script>
 "use strict";
 let G = null, raw = "", byId = new Map(), out = new Map(), inc = new Map(), kidsOf = new Map();
-let elOf = new Map(), boxOf = new Map(), selected = null, hovered = null, showAll = false, updated = null;
+let elOf = new Map(), boxOf = new Map(), selected = null, hovered = null, showAll = false, updated = null, dirty = false;
 const collapsed = new Set();
+let view = "map", linkFrom = null, flagFilter = null, REFS = null, refsSha = null, selectedRef = null;
+const FLAG = {key: ["★ Key point", "#d4a017"], weak: ["Weak", "#d43c3c"], unclear: ["Unclear", "#c98300"],
+  cite: ["Needs citation", "#8156cf"], cut: ["Cut?", "#8a8a90"], move: ["Move?", "#2f6fdf"], done: ["✓ Done", "#2a9464"]};
+const paint = (el, n) => { if (n.flag && FLAG[n.flag]) { el.classList.add("flagged"); el.style.setProperty("--f", FLAG[n.flag][1]); } };
+async function post(route, payload) {
+  const r = await fetch("api/" + route, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
+  if (!r.ok) throw new Error(await r.text());
+  const res = await r.json();
+  if (res.status === "rejected") throw new Error(res.reason || "rejected");
+  return res;
+}
+async function act(route, payload) {
+  try { await post(route, payload); await load(false); } catch (e) { alert(`Not saved: ${e.message || e}`); }
+}
+function topOf(id) { let n = byId.get(id); while (n && n.parent) n = byId.get(n.parent); return n; }
 const $ = (s) => document.querySelector(s);
 const tree = $("#canvas");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
@@ -199,7 +272,8 @@ function chip(n, num) {
   const isFloat = n.kind === "figure" || n.kind === "table";
   d.className = `chip ${n.kind}${w === "error" ? " has-error" : w === "warn" ? " has-warn" : ""}${isFloat && !refs ? " orphan" : ""}`;
   d.dataset.id = n.id;
-  d.title = `${n.title}\n${n.file}:${n.line ?? ""} · ${n.id}`;
+  paint(d, n);
+  d.title = `${n.title}\n${n.file}:${n.line ?? ""} · ${n.id}${n.flag ? " · " + FLAG[n.flag][0] : ""}`;
   let h = "";
   if (w) h += `<span class="dot ${w}"></span>`;
   if (n.todos.length) h += `<span class="dot todo"></span>`;
@@ -229,6 +303,7 @@ function section(n, maxWords) {
     + (sw.w ? `<span class="dot ${sw.w}"></span>` : "") + (sw.todo ? `<span class="dot todo"></span>` : "")
     + `<span class="name">${esc(n.title)}</span><span class="spacer"></span><span class="strip">${strip}</span>`
     + `<span class="meta${over ? " over" : ""}">${counts}</span>`;
+  paint(head, n);
   box.appendChild(head);
   elOf.set(n.id, head);
   boxOf.set(n.id, box);
@@ -303,9 +378,10 @@ function drawEdges() {
   svg.setAttribute("height", tree.scrollHeight);
   const seen = new Set();
   let dim = "", lit = "";
-  for (const e of G.edges) {
+  const userEdges = G.links.map((k) => ({source: k.src, target: k.dst, kind: "user", label: k.label}));
+  for (const e of [...G.edges, ...userEdges]) {
     const on = focusIds.includes(e.source) || focusIds.includes(e.target);
-    if (!on && !showAll) continue;
+    if (!on && !showAll && e.kind !== "user") continue;
     const a = anchor(e.source), b = anchor(e.target);
     if (!a || !b || a === b) continue;
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
@@ -327,13 +403,15 @@ function drawEdges() {
     const key = d + on;
     if (seen.has(key)) continue;
     seen.add(key);
-    const p = `<path class="${e.kind}${on ? " on" : ""}" d="${d}"/>`;
-    if (on) lit += p; else dim += p;
+    let p = `<path class="${e.kind}${on && e.kind !== "user" ? " on" : ""}" d="${d}"/>`;
+    if (e.kind === "user" && e.label) p += `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 3}" text-anchor="middle">${esc(e.label)}</text>`;
+    if (on || e.kind === "user") lit += p; else dim += p;
   }
   svg.innerHTML = dim + lit;
 }
 function neighbours(id) {
-  return new Set([id, ...(out.get(id) || []).map((e) => e.target), ...(inc.get(id) || []).map((e) => e.source)]);
+  return new Set([id, ...(out.get(id) || []).map((e) => e.target), ...(inc.get(id) || []).map((e) => e.source),
+    ...G.links.filter((k) => k.src === id).map((k) => k.dst), ...G.links.filter((k) => k.dst === id).map((k) => k.src)]);
 }
 function render() {
   const near = selected ? neighbours(selected) : null, peers = hovered ? neighbours(hovered) : null;
@@ -343,7 +421,8 @@ function render() {
     el.classList.toggle("peer", !!peers && peers.has(id) && id !== hovered);
   }
   $("#col-main").parentElement.classList.toggle("focus", !!selected && byId.get(selected).kind !== "section");
-  drawEdges();
+  for (const el of document.querySelectorAll("#balance .bar i")) el.classList.toggle("sel", el.dataset.go === selected);
+  if (view === "map") drawEdges();
 }
 
 // ---- side panel
@@ -362,8 +441,18 @@ function overview() {
     .map((n) => li(n.id, `<span>${esc(n.title)}<small>${esc(n.file)}:${esc(n.line)}</small></span>`));
   $("#detail").innerHTML = `<h2>Overview</h2><div class="sub">Click any row to jump to it. Hover an item to see its links.</div>`
     + (list("Findings", sorted(fs)) || `<h3>Findings</h3><div class="empty">none open</div>`)
+    + flagSummary() + list("Your links", G.links.map((k) => li(k.src, `<span>${esc(name(byId.get(k.src)))} → ${esc(name(byId.get(k.dst)))}<small>${esc(k.label)}</small></span>`)))
     + list("Todos", sorted(ts)) + list("Figures and tables never referenced", orphans)
-    + `<h3>Keys</h3><div class="sub"><kbd>/</kbd> filter · <kbd>Esc</kbd> clear · click a selected section again to fold it</div>`;
+    + `<h3>Keys</h3><div class="sub"><kbd>/</kbd> filter · <kbd>j</kbd> <kbd>k</kbd> next, previous · <kbd>1</kbd>–<kbd>7</kbd> flag, <kbd>0</kbd> clear · <kbd>L</kbd> link (or shift-click) · <kbd>m</kbd> <kbd>b</kbd> <kbd>r</kbd> views · <kbd>Esc</kbd> clear</div>`;
+}
+function flagSummary() {
+  const by = {};
+  for (const n of G.nodes) if (n.flag) (by[n.flag] = by[n.flag] || []).push(n);
+  const keys = G.flags.filter((f) => by[f]);
+  if (!keys.length) return `<h3>Your flags</h3><div class="empty">None yet. Select an item and press <kbd>1</kbd>–<kbd>7</kbd>, or use the buttons in its panel.</div>`;
+  return `<h3>Your flags</h3><div>` + keys.map((f) => `<span class="pill" data-flagfilter="${f}" style="border:1px solid ${FLAG[f][1]}${flagFilter === f ? ";background:" + FLAG[f][1] + ";color:#fff" : ""}">${esc(FLAG[f][0])} ${by[f].length}</span>`).join("")
+    + (flagFilter ? `<span class="pill" data-flagfilter="">show all</span>` : "") + `</div>`
+    + `<ul>${keys.flatMap((f) => by[f].map((n) => li(n.id, `<span class="dot" style="background:${FLAG[f][1]}"></span><span>${esc(name(n))}<small>${esc(FLAG[f][0])} · ${esc(n.file)}:${esc(n.line)}</small></span>`))).join("")}</ul>`;
 }
 function detail(id) {
   const n = byId.get(id);
@@ -372,15 +461,30 @@ function detail(id) {
   const go = (nid, extra = "") => { const t = byId.get(nid); return li(nid, `<span>${esc(name(t))}${extra}<small>${esc(t.file)}:${esc(t.line)}</small></span>`); };
   let h = `<button class="back" data-overview>← Overview</button><h2>${esc(name(n))}</h2>`
     + `<div class="sub">${esc(n.kind)} · ${esc(loc)} · ${words}${n.label ? " · " + esc(n.label) : ""} · ${esc(n.id)}</div>`;
+  if (G.editable) {
+    h += `<div class="flagrow">` + G.flags.map((f, i) => `<button data-setflag="${f}" style="--f:${FLAG[f][1]}" aria-pressed="${n.flag === f}" title="Key ${i + 1}">${esc(FLAG[f][0])}</button>`).join("")
+      + `<button data-link title="Key L. Or shift-click another item.">Link to…</button></div>`;
+  }
+  const mine = G.links.filter((k) => k.src === id || k.dst === id);
+  h += list("Your links", mine.map((k) => { const o = k.src === id ? k.dst : k.src;
+    return `<li data-go="${esc(o)}"><span>${k.src === id ? "→" : "←"} ${esc(name(byId.get(o)))}<small>${esc(k.label)}</small></span>${G.editable ? `<button class="x" data-unlink="${esc(k.id)}" title="Remove this link">×</button>` : ""}</li>`; }));
   h += `<div id="extra"></div>`;
   h += list("Findings", n.findings.map((f) => li(null, `<span class="dot ${esc(f.severity)}"></span><span>${esc(f.message)}<small>${esc(f.rule)} · line ${esc(f.line)}</small></span>`)));
   h += list("Todos", n.todos.map((t) => li(null, `<span class="dot todo"></span><span>${esc(t.text)}<small>${esc(t.state)} · line ${esc(t.line)}</small></span>`)));
   h += list("Refers to", (out.get(id) || []).map((e) => go(e.target, e.kind === "si" ? " (SI mention)" : "")));
   h += list("Referenced by", (inc.get(id) || []).map((e) => go(e.source)));
   if (n.kind === "section") h += list("Subsections", kids(id).filter((k) => k.kind === "section").map((k) => go(k.id)));
-  if (n.cites.length) h += `<h3>Cites (${n.cites.length})</h3><div class="sub">${n.cites.map(esc).join(", ")}</div>`;
-  h += `<h3>Your note</h3>` + (n.note ? `<pre>${esc(n.note)}</pre>`
-    : `<div class="empty">${n.path ? "None yet. Write it under “## Notes” in the vault note " + esc(n.path) + "." : "Notes live on section and figure notes."}</div>`);
+  if (n.cites.length) h += `<h3>Cites (${n.cites.length})</h3><div>${n.cites.map((c) => `<span class="pill" data-ref="${esc(c)}">${esc(c)}</span>`).join("")}</div>`;
+  h += `<h3>Your note</h3>`;
+  if (n.path && G.editable) {
+    h += `<textarea id="note" rows="7" placeholder="Why is this here? What must change? Anything you write is kept across paper edits.">${esc(n.note)}</textarea>`
+      + `<div class="noterow"><button id="save" disabled>Save note</button><span id="saved" class="sub"></span></div>`;
+  } else h += n.note ? `<pre>${esc(n.note)}</pre>` : `<div class="empty">${n.path ? "None yet." : "Notes live on sections, figures and tables."}</div>`;
+  if (n.path && G.vault) {
+    const uri = `obsidian://open?vault=${encodeURIComponent(G.vault)}&file=${encodeURIComponent(n.path.replace(/\.md$/, ""))}`;
+    h += `<div class="noterow"><a class="btn" href="${uri}">Open in Obsidian</a><span class="sub">${esc(n.path)}</span></div>`;
+  }
+  dirty = false;
   $("#detail").innerHTML = h;
   $("#detail").scrollTop = 0;
   fillExtra(n);
@@ -402,6 +506,25 @@ async function fillExtra(n) {
   if ((n.kind === "figure" || n.kind === "table") && !u.images && !u.rows.length) h += `<div class="empty">No image or table body found for this float.</div>`;
   box.innerHTML = h;
 }
+async function saveNote() {
+  const n = byId.get(selected), box = $("#note"), msg = $("#saved");
+  if (!n || !box) return;
+  $("#save").disabled = true;
+  msg.textContent = "Saving…";
+  try {
+    const r = await fetch("api/note", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id: n.id, body: box.value, base_hash: n.note_hash})});
+    if (!r.ok) throw new Error(await r.text());
+    const res = await r.json();
+    dirty = false;
+    await load(false);
+    $("#saved").textContent = res.reason === "stale-base"
+      ? "Saved. The note had changed elsewhere, so both versions were kept." : "Saved to the vault.";
+  } catch (e) {
+    msg.textContent = `Not saved: ${e.message || e}`;
+    $("#save").disabled = false;
+  }
+}
 function zoom(html) { $("#lightbox").innerHTML = html; $("#lightbox").classList.add("open"); }
 function gallery() {
   const floats = G.nodes.filter((n) => n.kind === "figure" || n.kind === "table");
@@ -417,6 +540,9 @@ function gallery() {
   $("#gallery").classList.add("open");
 }
 function select(id, scroll) {
+  if (dirty && id !== selected && !confirm("Discard the unsaved note?")) return;
+  dirty = false;
+  selectedRef = null;
   selected = id;
   if (id) {
     for (let p = byId.get(id).parent; p; p = byId.get(p).parent) setCollapsed(p, false);
@@ -437,10 +563,10 @@ function setCollapsed(id, on) {
 }
 function applyFilter() {
   const q = $("#q").value.trim().toLowerCase(), issues = $("#issues").getAttribute("aria-pressed") === "true";
-  const active = !!q || issues;
+  const active = !!q || issues || !!flagFilter;
   $("#col-main").parentElement.classList.toggle("filtering", active);
   const hit = (n) => (!q || [n.title, n.label, n.id, ...n.cites].some((s) => String(s ?? "").toLowerCase().includes(q)))
-    && (!issues || n.findings.length || n.todos.length);
+    && (!issues || n.findings.length || n.todos.length) && (!flagFilter || n.flag === flagFilter);
   const visit = (n) => {
     if (n.kind !== "section") { const ok = hit(n); elOf.get(n.id)?.classList.toggle("hidden", !ok); return ok; }
     let any = false;
@@ -450,6 +576,118 @@ function applyFilter() {
     return ok;
   };
   for (const n of G.nodes) if (!n.parent) visit(n);
+}
+function setView(v) {
+  view = v;
+  store.set("pg-view", v);
+  for (const b of document.querySelectorAll("#views button")) b.setAttribute("aria-pressed", b.dataset.view === v);
+  tree.classList.toggle("hidden", v !== "map");
+  $("#balance").classList.toggle("hidden", v !== "balance");
+  $("#refs").classList.toggle("hidden", v !== "refs");
+  if (v === "balance") buildBalance();
+  if (v === "refs") buildRefs();
+  if (G) render();
+}
+function buildBalance() {
+  const tops = G.nodes.filter((n) => !n.parent && n.kind === "section" && n.main && (kids(n.id).length || n.total_words));
+  const max = Math.max(1, ...tops.map((n) => n.total_words));
+  const leaves = (id) => kids(id).flatMap((k) => k.kind === "section" ? leaves(k.id) : k.kind === "paragraph" ? [k] : []);
+  let h = `<div class="col-title">Where the words are</div><div class="bal">`;
+  for (const t of tops) {
+    const over = t.target && t.total_words > t.target;
+    h += `<div class="lab" data-go="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</div><div class="bar" style="width:${Math.max(2, 100 * t.total_words / max)}%">`
+      + leaves(t.id).map((p) => { const w = worst(p), f = p.flag && FLAG[p.flag];
+          return `<i data-go="${esc(p.id)}" class="${w === "error" || w === "warn" ? w : ""}" style="flex:${Math.max(1, p.words)}${f ? ";background:" + f[1] : ""}" title="${esc(p.title)} · ${p.words} words${f ? " · " + esc(f[0]) : ""}"></i>`; }).join("")
+      + `</div><div class="num${over ? " over" : ""}">${t.total_words}${t.target ? " / " + t.target : ""}</div>`;
+  }
+  h += `</div><div class="col-title">Where each figure and table is used</div>`;
+  const floats = G.nodes.filter((n) => n.kind === "figure" || n.kind === "table");
+  const colOf = (id) => { const t = topOf(id); return t && t.main ? t.id : "__si"; };
+  const used = new Set(G.edges.map((e) => colOf(e.source)));
+  const cols = [...tops, {id: "__si", title: "SI"}].filter((c) => used.has(c.id));
+  h += `<div class="scroll"><table class="m"><tr><th class="row"></th>${cols.map((c) => `<th title="${esc(c.title)}">${esc(c.title)}</th>`).join("")}<th>Σ</th></tr>`;
+  for (const f of floats) {
+    const srcs = (inc.get(f.id) || []).map((e) => e.source), by = {};
+    for (const sid of srcs) (by[colOf(sid)] = by[colOf(sid)] || []).push(sid);
+    h += `<tr class="${srcs.length ? "" : "unused"}"><th class="row" data-go="${esc(f.id)}" title="${esc(f.file)}:${esc(f.line)}">${esc(f.title)}${f.main ? "" : " (SI)"}</th>`
+      + cols.map((c) => by[c.id] ? `<td class="hit" style="--n:${Math.min(5, by[c.id].length)}" data-go="${esc(by[c.id][0])}">${by[c.id].length}</td>` : `<td></td>`).join("")
+      + `<td>${srcs.length || "–"}</td></tr>`;
+  }
+  $("#balance").innerHTML = h + `</table></div><p class="sub">A number is how many paragraphs of that section refer to the item; click it to open the first one. Red rows are never referenced.</p>`;
+}
+async function buildRefs() {
+  if (!REFS || refsSha !== G.sha) {
+    $("#refs").innerHTML = `<p class="empty">Loading references…</p>`;
+    try { REFS = (await (await fetch("api/refs", {cache: "no-store"})).json()).refs; refsSha = G.sha; }
+    catch (e) { $("#refs").innerHTML = `<p class="empty">Could not load references: ${esc(e)}</p>`; return; }
+  }
+  const q = $("#q").value.trim().toLowerCase(), all = Object.values(REFS);
+  const hit = (r) => !q || [r.key, r.title, r.author, r.year, r.venue].some((x) => String(x ?? "").toLowerCase().includes(q));
+  const row = (r) => `<tr data-ref="${esc(r.key)}" class="${selectedRef === r.key ? "sel" : ""}"><td style="white-space:nowrap">`
+    + `<span class="badge ${r.zotero ? "ok" : ""}" title="${r.zotero ? "In your Zotero library on the server" : "Not found in the Zotero library on the server"}">Z</span>`
+    + `<span class="badge ${r.has_pdf ? "ok" : ""}" title="${r.has_pdf ? "Has a PDF" : "No PDF attached"}">PDF</span>`
+    + `<span class="badge ${r.indexed ? "ok" : ""}" title="${r.indexed ? "Full text is searchable here" : "Full text is not indexed"}">text</span></td>`
+    + `<td><b>${esc(r.authors || "?")} ${esc(r.year)}</b> ${esc(r.title)}<div class="k">${esc(r.key)}${r.venue ? " · " + esc(r.venue) : ""}</div></td>`
+    + `<td style="white-space:nowrap">${r.contexts.length ? "×" + r.contexts.length : ""}</td>`
+    + `<td>${[...new Set(r.contexts.map((c) => c.main ? c.section : "SI"))].map((x) => `<span class="badge">${esc(x)}</span>`).join("")}</td></tr>`;
+  const part = (title, rows, note = "") => rows.length ? `<div class="col-title" style="margin-top:14px">${title} (${rows.length})</div>${note}<table class="r">${rows.map(row).join("")}</table>` : "";
+  const missing = all.filter((r) => !r.in_bib && hit(r)), cited = all.filter((r) => r.in_bib && r.contexts.length && hit(r)), unused = all.filter((r) => r.in_bib && !r.contexts.length && hit(r));
+  $("#refs").innerHTML = (part("Cited but missing from references.bib", missing) + part("Cited", cited)
+    + part("In references.bib, never cited", unused)) || `<p class="empty">No reference matches.</p>`;
+}
+function refDetail(key) {
+  const r = REFS && REFS[key];
+  if (!r) return;
+  selected = null; selectedRef = key; dirty = false;
+  const btn = (href, label) => href ? `<a class="btn" href="${esc(href)}"${href.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>${label}</a>` : "";
+  let h = `<button class="back" data-overview>← Overview</button><h2>${esc(r.title || r.key)}</h2>`
+    + `<div class="sub">${esc(r.author || r.authors)}${r.venue ? " · " + esc(r.venue) : ""}${r.year ? " · " + esc(r.year) : ""}<br>${esc(r.key)}</div>`
+    + `<div class="noterow">${btn(r.uri, "Open in Zotero")}${btn(r.pdf_uri, "Open PDF")}${btn(r.doi ? "https://doi.org/" + r.doi : r.url, "DOI / link")}</div>`;
+  if (!r.in_bib) h += `<p><span class="dot error"></span> This key is cited but has no entry in references.bib.</p>`;
+  if (!r.zotero) h += `<p class="sub">Not found in the Zotero library on the server, so there is no abstract or PDF link.</p>`;
+  h += `<h3>Cited in (${r.contexts.length})</h3>` + (r.contexts.length ? `<ul>${r.contexts.map((c, i) => `<li data-go="${esc(c.unit)}"><span class="ctx">${esc(c.sentence || "(in a caption or heading)")}<small>${esc(c.main ? c.section : "SI · " + c.section)}${r.indexed && c.sentence ? ` · <a data-support="${i}" style="color:var(--accent)">find support in the paper</a>` : ""}</small></span></li>`).join("")}</ul>` : `<div class="empty">Never cited. Remove it from references.bib or cite it.</div>`);
+  if (r.indexed) h += `<h3>Search inside this paper</h3><input id="pq" placeholder="Words to look for, then Enter"><div id="passages"></div>`;
+  else h += `<h3>Full text</h3><div class="empty">Not in the ZotPilot index, so passages cannot be searched here.</div>`;
+  if (r.abstract) h += `<h3>Abstract</h3><p class="caption">${esc(r.abstract)}</p>`;
+  $("#detail").innerHTML = h;
+  $("#detail").scrollTop = 0;
+  for (const tr of document.querySelectorAll("#refs tr")) tr.classList.toggle("sel", tr.dataset.ref === key);
+  if (r.indexed && r.contexts[0]?.sentence) passages(key, r.contexts[0].sentence);
+  render();
+}
+async function passages(key, query) {
+  const box = $("#passages");
+  if (!box) return;
+  box.innerHTML = `<p class="empty">Searching…</p>`;
+  try {
+    const res = await (await fetch(`api/passages?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}`)).json();
+    if (selectedRef !== key) return;
+    box.innerHTML = `<div class="sub">Passages sharing most words with: “${esc(query.slice(0, 140))}${query.length > 140 ? "…" : ""}”</div>`
+      + (res.passages.length ? res.passages.map((p) => `<div class="passage"><small>page ${esc(p.page ?? "?")}${p.hits.length ? " · matches: " + esc(p.hits.join(", ")) : ""}</small>${esc(p.text)}</div>`).join("") : `<p class="empty">No passage shares these words.</p>`);
+  } catch (e) { box.innerHTML = `<p class="empty">Search failed: ${esc(e)}</p>`; }
+}
+async function openRef(key) {
+  if (!REFS || refsSha !== G.sha) { try { REFS = (await (await fetch("api/refs", {cache: "no-store"})).json()).refs; refsSha = G.sha; } catch { return; } }
+  refDetail(key);
+}
+function setLinkMode(id) {
+  linkFrom = id;
+  $("#banner").classList.toggle("on", !!id);
+  $("#banner").textContent = id ? `Linking from “${name(byId.get(id))}”: click the item to link to. Esc cancels.` : "";
+}
+async function finishLink(dst) {
+  const src = linkFrom;
+  setLinkMode(null);
+  if (!src || src === dst) return;
+  const label = prompt("What connects them? (optional, e.g. “repeats”, “needs this”, “contradicts”)", "");
+  if (label === null) return;
+  await act("link", {src, dst, label});
+}
+function step(dir) {
+  const els = [...tree.querySelectorAll(".chip")].filter((el) => el.offsetParent !== null);
+  if (!els.length) return;
+  const i = els.findIndex((el) => el.dataset.id === selected);
+  select(els[Math.max(0, Math.min(els.length - 1, i < 0 ? 0 : i + dir))].dataset.id, true);
 }
 function toggle(btn) { const on = btn.getAttribute("aria-pressed") !== "true"; btn.setAttribute("aria-pressed", on); return on; }
 
@@ -466,13 +704,18 @@ async function load(first) {
     if (G.nodes.some((n) => n.id === want)) selected = want;
   }
   build();
-  if (selected) detail(selected); else overview();
+  if (view === "balance") buildBalance();
+  if (view === "refs") buildRefs();
+  if (selectedRef) { /* keep the reference panel */ } else if (selected) { if (!dirty) detail(selected); } else overview();
   if (first && selected) elOf.get(selected)?.scrollIntoView({block: "center"});
   setCollapsed("", false);
 }
 
 tree.addEventListener("click", (e) => {
   const caret = e.target.closest(".caret"), head = e.target.closest(".head"), c = e.target.closest(".chip");
+  const hitId = (c || (!caret && head))?.dataset.id;
+  if (hitId && linkFrom) return finishLink(hitId);
+  if (hitId && e.shiftKey && selected && G.editable) { linkFrom = selected; return finishLink(hitId); }
   if (c) return select(c.dataset.id);
   if (head) {
     const id = head.dataset.id;
@@ -486,19 +729,46 @@ tree.addEventListener("mouseover", (e) => {
   if (id !== hovered) { hovered = id; render(); }
 });
 tree.addEventListener("mouseleave", () => { if (hovered) { hovered = null; render(); } });
+$("#detail").addEventListener("input", (e) => {
+  if (e.target.id === "note") { dirty = true; $("#save").disabled = false; $("#saved").textContent = ""; }
+});
+$("#detail").addEventListener("keydown", (e) => {
+  if (e.target.id === "note" && (e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); saveNote(); }
+});
+window.addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+for (const id of ["balance", "refs"]) $("#" + id).addEventListener("click", (e) => {
+  const ref = e.target.closest("[data-ref]"), go = e.target.closest("[data-go]");
+  if (ref) return openRef(ref.dataset.ref);
+  if (go && linkFrom) return finishLink(go.dataset.go);
+  if (go) select(go.dataset.go);
+});
+$("#views").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
+$("#detail").addEventListener("keydown", (e) => {
+  if (e.target.id === "pq" && e.key === "Enter" && e.target.value.trim()) passages(selectedRef, e.target.value.trim());
+});
 $("#detail").addEventListener("click", (e) => {
+  if (e.target.id === "save") return saveNote();
+  const sf = e.target.closest("[data-setflag]"), un = e.target.closest("[data-unlink]"), ff = e.target.closest("[data-flagfilter]");
+  const ref = e.target.closest("[data-ref]"), sup = e.target.closest("[data-support]");
+  if (sf) return act("flag", {id: selected, flag: byId.get(selected).flag === sf.dataset.setflag ? null : sf.dataset.setflag});
+  if (un) { e.stopPropagation(); return act("unlink", {id: un.dataset.unlink}); }
+  if (e.target.closest("[data-link]")) return setLinkMode(selected);
+  if (ff) { flagFilter = ff.dataset.flagfilter || null; applyFilter(); overview(); return render(); }
+  if (sup) { e.stopPropagation(); return passages(selectedRef, REFS[selectedRef].contexts[+sup.dataset.support].sentence); }
+  if (ref) return openRef(ref.dataset.ref);
   if (e.target.closest("[data-overview]")) return select(null);
   if (e.target.matches("img.shot")) return zoom(`<img alt="" src="${e.target.src}">`);
   if (e.target.closest("[data-zoom-table]")) return zoom($("#extra .tablewrap").outerHTML);
   const go = e.target.closest("[data-go]");
-  if (go) select(go.dataset.go, true);
+  if (go && linkFrom) return finishLink(go.dataset.go);
+  if (go) { if (view === "refs") setView("map"); select(go.dataset.go, true); }
 });
 $("#detail").addEventListener("mouseover", (e) => {
   const go = e.target.closest("[data-go]"), id = go ? go.dataset.go : null;
   if (id !== hovered) { hovered = id; render(); }
 });
 $("#detail").addEventListener("mouseleave", () => { if (hovered) { hovered = null; render(); } });
-$("#q").addEventListener("input", () => { applyFilter(); render(); });
+$("#q").addEventListener("input", () => { applyFilter(); if (view === "refs") buildRefs(); render(); });
 $("#issues").addEventListener("click", (e) => { toggle(e.currentTarget); applyFilter(); render(); });
 $("#links").addEventListener("click", (e) => { showAll = toggle(e.currentTarget); store.set("pg-links", showAll ? "1" : ""); render(); });
 $("#compact").addEventListener("click", (e) => { const on = toggle(e.currentTarget); document.body.classList.toggle("compact", on); store.set("pg-compact", on ? "1" : ""); render(); });
@@ -526,18 +796,41 @@ document.addEventListener("keydown", (e) => {
     for (const o of document.querySelectorAll(".overlay.open")) o.classList.remove("open");
     return;
   }
+  if (["note", "pq"].includes(e.target.id)) return;
+  if (e.key === "Escape" && linkFrom) return setLinkMode(null);
+  const typing = document.activeElement === $("#q");
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); return step(1); }
+    if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); return step(-1); }
+    if (selected && G.editable && /^[0-7]$/.test(e.key)) {
+      const f = e.key === "0" ? null : G.flags[+e.key - 1];
+      return act("flag", {id: selected, flag: byId.get(selected).flag === f ? null : f});
+    }
+    if (selected && G.editable && e.key.toLowerCase() === "l") return setLinkMode(selected);
+    if (e.key === "m") return setView("map");
+    if (e.key === "b") return setView("balance");
+    if (e.key === "r") return setView("refs");
+  }
   if (e.key === "/" && document.activeElement !== $("#q")) { e.preventDefault(); $("#q").focus(); $("#q").select(); }
   else if (e.key === "Escape") {
     if ($("#q").value) { $("#q").value = ""; applyFilter(); render(); }
-    else if (selected) select(null);
+    else if (selected || selectedRef) select(null);
     $("#q").blur();
   }
 });
+const fitHeader = () => document.documentElement.style.setProperty("--hh", document.querySelector("header").offsetHeight + "px");
+new ResizeObserver(fitHeader).observe(document.querySelector("header"));
+fitHeader();
 let resizeTimer = 0;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => G && drawEdges(), 80); });
 if (store.get("pg-links")) { showAll = true; $("#links").setAttribute("aria-pressed", "true"); }
 if (store.get("pg-compact")) { document.body.classList.add("compact"); $("#compact").setAttribute("aria-pressed", "true"); }
-load(true).catch((e) => { $("#detail").innerHTML = `<p class="empty">Could not load the graph: ${esc(e)}</p>`; });
+load(true).then(() => {
+  const v = new URLSearchParams(location.search).get("view") || store.get("pg-view");
+  if (["balance", "refs"].includes(v)) setView(v);
+  const ref = new URLSearchParams(location.search).get("ref");
+  if (ref) openRef(ref);
+}).catch((e) => { $("#detail").innerHTML = `<p class="empty">Could not load the graph: ${esc(e)}</p>`; });
 setInterval(() => { if (!document.hidden) load(false).catch(() => {}); }, 60000);
 </script>
 </body>

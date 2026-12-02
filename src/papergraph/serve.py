@@ -1,7 +1,8 @@
-"""Read-only graph viewer: `papergraph serve KEY` serves one page and its JSON on 127.0.0.1.
+"""Graph viewer: `papergraph serve KEY` serves one page and its JSON on 127.0.0.1.
 
-The page is reached through an SSH tunnel. Every request reads the SQLite state read-only, so a
-sync running at the same time is picked up on reload and nothing here can change the state.
+The page is reached through an SSH tunnel or the tailnet. GET requests read the SQLite state
+read-only. Writes (notes, flags, links) are POSTs that go through the command layer like any other
+edit; `--read-only` turns it off.
 """
 from __future__ import annotations
 
@@ -10,16 +11,20 @@ import json
 import re
 import sqlite3
 import sys
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from papergraph.config import PaperConfig
+from papergraph.commands import FLAGS, AddLink, RemoveLink, SetFlag
+from papergraph.config import Config, PaperConfig
 from papergraph.gitmirror import Mirror
+from papergraph.literature import Library, parse_bib, short_authors
 from papergraph.preview import image, resolve_graphic, table_rows
 from papergraph.store import current_snapshot
 from papergraph.texlex import lex
+from papergraph.textnorm import text_hash
 from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _View
 
 _SI = re.compile(r"^(Figure|Table) S(\d+)$")
@@ -39,19 +44,39 @@ def _owner(units: list[sqlite3.Row], file: str | None, line: int | None) -> str 
     return best["id"] if best is not None else None
 
 
-def graph_data(conn: sqlite3.Connection, paper: PaperConfig) -> dict:
+Action = Callable[[dict], "tuple[str, str | None]"]
+_MAX_BODY = 200_000
+
+
+def _caption_floats(v: _View) -> dict[str, str]:
+    floats = [u for u in v.live if u["kind"] in _FLOAT_KINDS]
+    out: dict[str, str] = {}
+    for c in (u for u in v.live if u["kind"] == "caption"):
+        for f in floats:
+            if f["file"] == c["file"] and f["start_off"] <= c["start_off"] < f["end_off"]:
+                out[c["id"]] = f["id"]
+    return out
+
+
+def _annotations(conn: sqlite3.Connection) -> tuple[dict[str, str], list[dict]]:
+    """The user's flags and links; empty for a database opened before those tables existed."""
+    try:
+        flags = {r["owner_id"]: r["flag"] for r in conn.execute("SELECT owner_id, flag FROM flags")}
+        links = [dict(r) for r in conn.execute("SELECT id, src, dst, label FROM user_links ORDER BY id")]
+    except sqlite3.OperationalError:
+        return {}, []
+    return flags, links
+
+
+def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None = None,
+               editable: bool = False) -> dict:
     """Nodes (sections, abstract, paragraphs, floats) and edges (\\ref and SI mentions) of the
     current snapshot, with findings, todos and notes attached to the unit they sit in."""
     v = _View(conn, paper)
     shown = [u for u in v.live if u["kind"] in _SHOWN]
     ids = {u["id"] for u in shown}
-    # captions carry the refs of their float
-    caption_float: dict[str, str] = {}
     floats = [u for u in v.live if u["kind"] in _FLOAT_KINDS]
-    for c in (u for u in v.live if u["kind"] == "caption"):
-        for f in floats:
-            if f["file"] == c["file"] and f["start_off"] <= c["start_off"] < f["end_off"]:
-                caption_float[c["id"]] = f["id"]
+    caption_float = _caption_floats(v)   # captions carry the refs of their float
     si_floats: dict[tuple[str, int], str] = {}
     for kind in _FLOAT_KINDS:
         sis = [f for f in floats if f["file"] != paper.main and f["kind"] == kind]
@@ -76,7 +101,8 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig) -> dict:
             "total_words": v.total_words(u["id"]) if u["kind"] == "section" else None,
             "target": v.word_target(u["id"]) if u["kind"] == "section" else None,
             "path": v.path(u) if u["kind"] == "section" or u["kind"] in _FLOAT_KINDS else None,
-            "note": (v.notes.get(u["id"]) or "").strip(), "findings": [], "todos": [], "cites": [],
+            "note": (v.notes.get(u["id"]) or "").strip(), "findings": [], "todos": [], "cites": [], "flag": None,
+            "note_hash": text_hash(v.notes[u["id"]]) if u["id"] in v.notes else None,
             "images": len(json.loads(u["extra"] or "{}").get("graphics") or []) if u["kind"] in _FLOAT_KINDS else 0,
         }
 
@@ -113,7 +139,12 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig) -> dict:
         if uid in nodes:
             nodes[uid]["todos"].append({"state": t["state"], "line": t["line"], "text": _plain(t["text"])})
 
-    return {"paper": paper.key, "sha": v.sha, "main": paper.main,
+    flags, links = _annotations(conn)
+    for uid, flag in flags.items():
+        if uid in nodes:
+            nodes[uid]["flag"] = flag
+    return {"paper": paper.key, "sha": v.sha, "main": paper.main, "vault": vault, "editable": editable,
+            "flags": list(FLAGS), "links": [k for k in links if k["src"] in nodes and k["dst"] in nodes],
             "nodes": list(nodes.values()), "edges": list(edges.values())}
 
 
@@ -164,13 +195,85 @@ def image_data(conn: sqlite3.Connection, uid: str, index: int, mirror: Mirror,
         return None
 
 
+def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror | None,
+                    library: Library | None) -> dict:
+    """Every reference of the paper: entries of references.bib joined with where they are cited,
+    the Zotero item and whether its PDF text is indexed. Keyed by citation key."""
+    v = _View(conn, paper)
+    snap = current_snapshot(conn)
+    bib: dict[str, dict[str, str]] = {}
+    if mirror is not None and snap is not None:
+        try:
+            bib = parse_bib(mirror.read(snap["sha"], "references.bib"))
+        except (FileNotFoundError, RuntimeError):
+            pass
+    caption_float, shown = _caption_floats(v), {u["id"] for u in v.live if u["kind"] in _SHOWN}
+    texts = {r["id"]: r["text_plain"] for r in conn.execute(
+        "SELECT id, text_plain FROM sentences WHERE retired_snapshot IS NULL")}
+
+    def top_section(uid: str) -> str:
+        u = v.by_id.get(uid)
+        while u is not None and u["parent_id"] in v.by_id:
+            u = v.by_id[u["parent_id"]]
+        return _plain(u["title"]) if u is not None and u["kind"] == "section" and u["title"] else ""
+
+    contexts: dict[str, list[dict]] = {}
+    for r in conn.execute("SELECT target, sentence_id FROM refs WHERE kind='cite' ORDER BY id"):
+        uid = v.sentence_unit.get(r["sentence_id"], r["sentence_id"])
+        uid = caption_float.get(uid, uid)
+        if uid not in shown:
+            continue
+        ctx = {"unit": uid, "section": top_section(uid), "main": v.by_id[uid]["file"] == paper.main,
+               "sentence": _plain(texts.get(r["sentence_id"], ""))}
+        if ctx not in contexts.setdefault(r["target"], []):
+            contexts[r["target"]].append(ctx)
+    keys = set(bib) | set(contexts)
+    items = library.items(keys) if library is not None else {}
+    indexed = library.indexed() if library is not None else set()
+    refs = {}
+    for k in sorted(keys, key=str.lower):
+        e, z = bib.get(k, {}), items.get(k, {})
+        refs[k] = {"key": k, "in_bib": k in bib, "type": e.get("type", ""), "title": e.get("title", ""),
+                   "authors": short_authors(e.get("author", "")), "author": e.get("author", ""),
+                   "year": e.get("year", ""), "venue": e.get("journal") or e.get("booktitle") or e.get("publisher") or "",
+                   "doi": e.get("doi", ""), "url": e.get("url", ""), "contexts": contexts.get(k, []),
+                   "zotero": bool(z), "uri": z.get("uri"), "pdf_uri": z.get("pdf_uri"), "has_pdf": bool(z.get("has_pdf")),
+                   "abstract": z.get("abstract", ""), "indexed": k in indexed}
+    return {"sha": v.sha, "refs": refs, "zotero_available": library is not None and bool(items or indexed)}
+
+
+def web_actions(cfg: Config, key: str) -> dict[str, Action]:
+    """The edits the page may make; each goes through the command layer under the sync lock."""
+    from papergraph.sync import edit_note, web_command   # sync imports the vault writer; keep serve light
+
+    def text(d: dict, k: str, optional: bool = False) -> str | None:
+        val = d.get(k)
+        if val is None and optional:
+            return None
+        if not isinstance(val, str):
+            raise ValueError(f"{k} must be text")
+        return val
+
+    return {
+        "note": lambda d: edit_note(cfg, key, text(d, "id"), text(d, "body"), text(d, "base_hash", True)),
+        "flag": lambda d: web_command(cfg, key, SetFlag(text(d, "id"), text(d, "flag", True))),
+        "link": lambda d: web_command(cfg, key, AddLink(text(d, "src"), text(d, "dst"), text(d, "label", True) or "")),
+        "unlink": lambda d: web_command(cfg, key, RemoveLink(text(d, "id"))),
+    }
+
+
 def _page() -> bytes:
     return files("papergraph").joinpath("web/graph.html").read_bytes()
 
 
 def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
-                mirror: Mirror | None = None, cache_dir: Path | None = None) -> ThreadingHTTPServer:
+                mirror: Mirror | None = None, cache_dir: Path | None = None,
+                vault: str | None = None, actions: dict[str, Action] | None = None,
+                library: Library | None = None) -> ThreadingHTTPServer:
+    """`actions` (see web_actions) makes the page editable; without them the server is read-only."""
     page = _page()
+    actions = actions or {}
+    ref_cache: dict[str, dict] = {}
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
@@ -193,13 +296,23 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             if url.path in ("/", "/index.html"):
                 return self._send(200, page, "text/html; charset=utf-8")
-            if url.path not in ("/api/graph", "/api/unit", "/api/image"):
+            if url.path == "/api/passages":
+                found = library.passages(q.get("key", ""), q.get("q", "")) if library is not None else []
+                return self._json({"passages": found})
+            if url.path not in ("/api/graph", "/api/unit", "/api/image", "/api/refs"):
                 return self._send(404, b"not found", "text/plain")
             conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
             try:
                 if url.path == "/api/graph":
-                    self._json(graph_data(conn, paper))
+                    self._json(graph_data(conn, paper, vault, bool(actions)))
+                elif url.path == "/api/refs":
+                    snap = current_snapshot(conn)
+                    sha = snap["sha"] if snap is not None else ""
+                    if sha not in ref_cache:
+                        ref_cache.clear()
+                        ref_cache[sha] = references_data(conn, paper, mirror, library)
+                    self._json(ref_cache[sha])
                 elif url.path == "/api/unit":
                     self._json(unit_data(conn, paper, q.get("id", ""), mirror))
                 else:
@@ -213,6 +326,33 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
             finally:
                 conn.close()
 
+        def do_POST(self) -> None:  # noqa: N802
+            route = urlsplit(self.path).path
+            action = actions.get(route[5:]) if route.startswith("/api/") else None
+            if action is None:
+                return self._send(404, b"not found", "text/plain")
+            origin = self.headers.get("Origin")
+            if origin is not None and urlsplit(origin).netloc != self.headers.get("Host"):
+                return self._send(403, b"cross-origin request refused", "text/plain")
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                return self._send(415, b"send application/json", "text/plain")
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+                if not 0 < length <= _MAX_BODY:
+                    raise ValueError
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict):
+                    raise ValueError
+            except (ValueError, TypeError):
+                return self._send(400, b"bad request", "text/plain")
+            try:
+                status, reason = action(data)
+            except (ValueError, KeyError, TypeError) as e:
+                return self._send(400, str(e).encode(), "text/plain")
+            except Exception as e:   # e.g. a sync holds the lock
+                return self._send(503, f"{type(e).__name__}: {e}".encode(), "text/plain")
+            self._json({"status": status, "reason": reason})
+
         def log_message(self, fmt: str, *args) -> None:  # quiet; errors still reach stderr
             pass
 
@@ -220,9 +360,11 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
 
 
 def serve(db_path: Path, paper: PaperConfig, host: str, port: int,
-          mirror: Mirror | None = None, cache_dir: Path | None = None) -> int:
+          mirror: Mirror | None = None, cache_dir: Path | None = None,
+          vault: str | None = None, actions: dict[str, Action] | None = None,
+          library: Library | None = None) -> int:
     try:
-        server = make_server(db_path, paper, host, port, mirror, cache_dir)
+        server = make_server(db_path, paper, host, port, mirror, cache_dir, vault, actions, library)
     except OSError as e:
         if e.errno == errno.EADDRINUSE:
             print(f"papergraph: port {port} on {host} is in use; pick another with --port (0 = any free port)",

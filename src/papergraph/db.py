@@ -49,6 +49,14 @@ PHASE1_TABLES: frozenset[str] = frozenset({
 })
 
 
+# Tables added after phase 1. Created on every connect, so an older database gains them in place.
+EXTRA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS flags(owner_id TEXT PRIMARY KEY, flag TEXT NOT NULL, updated_seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS user_links(id TEXT PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '', created_seq INTEGER NOT NULL);
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +68,7 @@ def connect(path: Path) -> sqlite3.Connection:
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
     if not exists:
         conn.executescript(SCHEMA)
+    conn.executescript(EXTRA_SCHEMA)
     return conn
 
 

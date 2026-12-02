@@ -12,7 +12,7 @@ from papergraph.store import slugify
 from papergraph.texitems import extract_refs
 from papergraph.texlex import brace_errors, line_of
 from papergraph.texparse import ParsedDoc
-from papergraph.textnorm import count_words, to_plain
+from papergraph.textnorm import count_words, text_macros, to_plain
 
 OVERSIZE = 3000
 MIN_KEY_LEN = 6
@@ -153,7 +153,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
             own = [0] * len(doc.sections)
             for b in doc.blocks:
                 if b.section is not None and b.kind in ("paragraph", "abstract"):
-                    own[b.section] += count_words(m[b.span.start:b.span.end])
+                    own[b.section] += count_words(m[b.span.start:b.span.end], text_macros(doc.lex.source))
             total = own[:]  # subtree totals: parents come before their subsections
             for si in reversed(range(len(doc.sections))):
                 parent = doc.sections[si].parent
