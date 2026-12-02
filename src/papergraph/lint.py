@@ -68,8 +68,9 @@ def _truncated(text: str) -> bool:
     return bool(text) and text[-1] not in _ENDS
 
 
-def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str],
+def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
               word_targets: dict[str, int] | None = None) -> list[Finding]:
+    """Findings over the parsed docs; bib_keys None (no bibliography) skips the cite-key rules."""
     out: list[Finding] = []
     seen: set[str] = set()
 
@@ -81,7 +82,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str],
             out.append(f)
 
     all_labels = {label for d in docs for label in d.labels}
-    long_keys = sorted(k for k in bib_keys if len(k) >= MIN_KEY_LEN)
+    long_keys = sorted(k for k in bib_keys or () if len(k) >= MIN_KEY_LEN)
     ref_targets = {r.target for d in docs for r in extract_refs(d) if r.kind == "ref"}
     label_files: dict[str, int] = {}
 
@@ -117,7 +118,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str],
                 add("abstract-empty", "warn", doc, b.line_start, "Abstract has no sentence", "abstract")
 
         for r in extract_refs(doc):
-            if r.kind == "cite" and r.target not in bib_keys:
+            if r.kind == "cite" and bib_keys is not None and r.target not in bib_keys:
                 add("cite-unknown-key", "error", doc, r.line, f"Unknown citation key {r.target}", r.target)
             elif r.kind == "ref" and r.target not in all_labels:
                 add("ref-unknown-label", "error", doc, r.line, f"Unknown label {r.target}", r.target)

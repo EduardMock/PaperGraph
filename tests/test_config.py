@@ -39,3 +39,8 @@ def test_unknown_mode_rejected(tmp_path):
     path_with_bad_mode.write_text(SAMPLE.replace('default_mode = "observe"', 'default_mode = "auto"'))
     with pytest.raises(ValueError):
         load_config(path_with_bad_mode)
+
+
+def test_modes_defined_once():
+    from papergraph import commands, config
+    assert config.MODES is commands.MODES

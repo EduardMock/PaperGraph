@@ -75,3 +75,13 @@ def test_unclosed_environment_is_ignored():
 def test_display_body_ending_with_label():
     t = "We define\n\\begin{align*}\nd &= a. \\label{eq:d}\\\\\n\\end{align*}\nThis is used. Later."
     assert len(spans(t)) == 3
+
+
+def test_comment_line_inside_sentence_is_not_blank():
+    from papergraph.texlex import lex
+    from papergraph.texparse import parse_tex
+    src = "This is a sentence that\n% old wording\ncontinues here."
+    lx = lex(src)
+    assert len(split_sentences(lx.masked, Span(0, len(src)), lx.source)) == 1
+    doc = parse_tex("\\begin{document}\n\\section{A}\n" + src + "\n\\end{document}\n", "main.tex")
+    assert [len(b.sentences) for b in doc.blocks] == [1]

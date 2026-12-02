@@ -118,18 +118,18 @@ def parse_tex(source: str, file: str, abstract_macro: str | None = None) -> Pars
             close = _match_brace(m, am.end() - 1, limit)
             inner = Span(am.end(), close if close is not None else limit)
             trimmed = _trim(m, inner)
-            blocks.append(block("abstract", trimmed or inner, split_sentences(m, inner), None))
+            blocks.append(block("abstract", trimmed or inner, split_sentences(m, inner, source), None))
 
     for fi, (*_, cap) in enumerate(raw_floats):
         if cap is not None:
-            blocks.append(block("caption", cap, split_sentences(m, cap), fi))
+            blocks.append(block("caption", cap, split_sentences(m, cap, source), fi))
 
     float_spans = [f[1] for f in raw_floats]
     for hi, (_, content_start, *_) in enumerate(headings):
         region_end = headings[hi + 1][0] if hi + 1 < len(headings) else body.end
         for seg in _subtract(Span(content_start, region_end), float_spans):
             for para in _paragraphs(source, m, seg):
-                blocks.append(block("paragraph", para, split_sentences(m, para), None))
+                blocks.append(block("paragraph", para, split_sentences(m, para, source), None))
 
     blocks.sort(key=lambda b: b.span.start)
     caption_of = {b.float_index: i for i, b in enumerate(blocks) if b.kind == "caption"}

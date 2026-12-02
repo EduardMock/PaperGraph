@@ -63,13 +63,13 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
     try:
         bib_keys = frozenset(parse_bib_keys(mirror.read(commit.sha, BIB_FILE)))
     except FileNotFoundError:
-        bib_keys = frozenset()
+        bib_keys = None  # no bibliography: cite keys cannot be checked
     targets = {r["slug"]: r["word_target"] for r in conn.execute(
         "SELECT u.slug, ss.word_target FROM section_settings ss JOIN units u ON u.id = ss.section_id "
         "WHERE u.kind='section' AND u.retired_snapshot IS NULL AND ss.word_target IS NOT NULL")}
     targets.update(paper.word_targets)
     findings = lint_docs(docs, bib_keys, targets)
-    applied = store and execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys), who, "system").status == "applied"
+    applied = store and execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys or frozenset()), who, "system").status == "applied"
     snapshot_id = current_snapshot(conn)["id"]
     conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (LINTED_KEY, str(snapshot_id)))

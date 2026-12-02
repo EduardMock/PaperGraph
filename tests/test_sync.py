@@ -72,3 +72,13 @@ def test_fetch_failure_records_error_run(cfg, repos, monkeypatch):
     assert main(["--config", str(cfg.root / "config.toml"), "sync", "--paper", "MINI"]) == 1
     rows = connect(cfg.db_path("MINI")).execute("SELECT status, sha FROM sync_runs").fetchall()
     assert [tuple(r) for r in rows] == [("error", None), ("error", None)]
+
+def test_no_bibliography_skips_cite_unknown_key(cfg, repos, mini_dir):
+    text = (mini_dir / "main.tex").read_text().replace("used density.", "used density \\cite{nosuch2020}.")
+    commit_file(repos, "main.tex", text)
+    git(repos.source, "rm", "-q", "references.bib"); git(repos.source, "commit", "-qm", "drop bib")
+    git(repos.source, "push", "-q", "origin", "main")
+    sync_paper(cfg, "MINI")
+    db = connect(cfg.db_path("MINI"))
+    assert db.execute("SELECT count(*) FROM findings WHERE rule='cite-unknown-key'").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM refs WHERE kind='cite'").fetchone()[0] > 0

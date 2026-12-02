@@ -42,7 +42,7 @@ class Dormant:
     labels: list[str]
 
 
-_REF = re.compile(r"\\(ref|cref|Cref|eqref|autoref|cite|citep|citet)\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]*)\}")
+_REF = re.compile(r"\\(ref|cref|Cref|eqref|autoref|cite[a-zA-Z]*)\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]*)\}")
 _SI = re.compile(r"\b(Figure|Fig\.|Table)[~\s]?S(\d+)")
 _TODO = re.compile(r"\\(todo|TODO)\s*(?:\[[^\]]*\])?\s*\{")
 _PLAIN_TODO = re.compile(r"^\s*TODO:?\s*(.+)")

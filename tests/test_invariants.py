@@ -38,3 +38,11 @@ def test_findings_do_not_fail(cfg, repos, mini_dir):
     commit_file(repos, "main.tex", (mini_dir / "spliced.tex").read_text()); sync_paper(cfg, "MINI")
     c = ["--config", str(cfg.root / "config.toml")]
     assert main(c + ["check", "MINI"]) == 0 and main(c + ["check", "MINI", "--strict"]) == 1
+
+def test_forbidden_string_only_in_generated_part(synced_cfg):
+    p = synced_cfg.vault_path("MINI") / "sections/introduction.md"
+    original = p.read_text()
+    p.write_text(original + "- [ ] my own task \\cite{x}\n")
+    assert run(synced_cfg) == []
+    p.write_text("- [ ] generated\n" + original)
+    assert [v.code for v in run(synced_cfg)] == ["I7"]

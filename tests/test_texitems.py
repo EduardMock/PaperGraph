@@ -66,3 +66,9 @@ def test_dormant_run_crosses_blank_and_punctuation_lines():
            "% more words in this line\n\nAfter.\n")
     d = extract_dormant(parse_tex(src, "m.tex"))
     assert [(x.line_start, x.line_end) for x in d] == [(4, 8)]
+
+
+def test_cite_variants_extracted():
+    d = parse_tex("\\begin{document}\n\\section{A}\nAs shown \\citealp{alpha2001} by \\citeauthor*{beta2002}.\n"
+                  "\\end{document}\n", "main.tex")
+    assert [(r.kind, r.target) for r in extract_refs(d)] == [("cite", "alpha2001"), ("cite", "beta2002")]

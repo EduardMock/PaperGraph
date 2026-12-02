@@ -17,10 +17,14 @@ _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 _BODY_TAIL = re.compile(r"(?:\s|\\\\|\\label\s*\{[^{}]*\}|\\nonumber\b|\\notag\b)+$")
 
 
-def split_sentences(masked: str, span: Span) -> list[Span]:
-    """Split ``masked[span.start:span.end]`` into sentence spans that tile its non-whitespace text."""
+def split_sentences(masked: str, span: Span, source: str | None = None) -> list[Span]:
+    """Split ``masked[span.start:span.end]`` into sentence spans that tile its non-whitespace text.
+
+    With ``source`` (the unmasked text, same offsets), a line is blank only if it is blank in the
+    source, so a full-line comment inside a paragraph does not end a sentence.
+    """
     lo, hi = span.start, span.end
-    cuts = _boundaries(masked, lo, hi)
+    cuts = _boundaries(masked, lo, hi, masked if source is None else source)
     out: list[Span] = []
     start = lo
     for cut in [*cuts, hi]:
@@ -35,15 +39,15 @@ def split_sentences(masked: str, span: Span) -> list[Span]:
     return out
 
 
-def _boundaries(text: str, lo: int, hi: int) -> list[int]:
-    """Offsets just past each sentence end inside [lo, hi)."""
+def _boundaries(text: str, lo: int, hi: int, lines: str) -> list[int]:
+    """Offsets just past each sentence end inside [lo, hi); blank lines are judged in ``lines``."""
     cuts: list[int] = []
     depth = 0
     math_close: str | None = None  # closing delimiter while inside inline math
     i = lo
     while i < hi:
         c = text[i]
-        if c == "\n" and _BLANK_LINE.match(text, i, hi):
+        if c == "\n" and _BLANK_LINE.match(lines, i, hi):
             # a paragraph break ends the sentence and any damage from unbalanced braces or math
             cuts.append(i)
             depth, math_close = 0, None

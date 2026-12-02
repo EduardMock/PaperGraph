@@ -4,7 +4,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-MODES = ("observe", "suggest", "live")
+from papergraph.commands import MODES
 
 
 @dataclass(frozen=True)

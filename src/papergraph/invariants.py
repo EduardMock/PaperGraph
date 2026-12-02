@@ -17,6 +17,7 @@ from papergraph.gitmirror import Mirror
 from papergraph.store import current_sentences, current_snapshot, current_units
 from papergraph.texlex import LexResult, Span, lex
 from papergraph.textnorm import text_hash
+from papergraph.vault.render import split_notes
 
 BLOCK_KINDS = frozenset({"paragraph", "caption", "abstract"})
 FORBIDDEN = ("- [ ]", "\\begin{", "\\cite{", "\\ref{")
@@ -141,7 +142,8 @@ def _check_vault(conn: sqlite3.Connection, vault: Path) -> list[Violation]:
         if not f.is_file():
             out.append(Violation("I6", f"tracked vault file {path} missing"))
             continue
-        text = f.read_text(encoding="utf-8", errors="replace")
+        # Only the generated part: the user owns everything below the notes marker.
+        text = split_notes(f.read_text(encoding="utf-8", errors="replace"))[0]
         out += [Violation("I7", f"{path} contains {bad!r}") for bad in FORBIDDEN if bad in text]
     return out
 
