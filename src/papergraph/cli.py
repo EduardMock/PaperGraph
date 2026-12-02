@@ -102,6 +102,14 @@ _QUERIES = {"todos": _todos, "search": _search, "dismiss": _dismiss, "show": _sh
 def main(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
     try:
+        return _main(a)
+    except Exception as e:
+        print(f"papergraph: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+
+
+def _main(a: argparse.Namespace) -> int:
+    try:
         cfg = load_config(a.config)
     except FileNotFoundError:
         print(f"papergraph: config not found: {a.config}", file=sys.stderr)

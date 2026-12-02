@@ -20,6 +20,7 @@ from papergraph.vault.render import render_vault
 from papergraph.vault.writer import WriteReport, commit_vault, ingest_user_edits, write_vault
 
 BIB_FILE = "references.bib"
+LINTED_KEY = "linted_snapshot"
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who: str) -> SnapshotStats | None:
-    """Parse the branch head, store it as a snapshot and record its findings; stats when it was new."""
+def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who: str,
+              store: bool) -> SnapshotStats | None:
+    """Parse the branch head, lint it, store it as a snapshot when `store`, and record its findings.
+
+    Lint runs before the snapshot commits, so a lint failure never leaves a stored sha without findings.
+    The meta key LINTED_KEY commits together with the findings; a sync that died in between re-lints.
+    Returns stats when a new snapshot was stored.
+    """
     commit = mirror.log(paper.branch, limit=1)[0]
     docs = [parse_tex(mirror.read(commit.sha, paper.main), paper.main, abstract_macro=paper.abstract_macro)]
     if paper.si:
@@ -57,13 +64,22 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
         bib_keys = frozenset(parse_bib_keys(mirror.read(commit.sha, BIB_FILE)))
     except FileNotFoundError:
         bib_keys = frozenset()
-    result = execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys), who, "system")
     targets = {r["slug"]: r["word_target"] for r in conn.execute(
         "SELECT u.slug, ss.word_target FROM section_settings ss JOIN units u ON u.id = ss.section_id "
         "WHERE u.kind='section' AND u.retired_snapshot IS NULL AND ss.word_target IS NOT NULL")}
     targets.update(paper.word_targets)
-    record_findings(conn, current_snapshot(conn)["id"], lint_docs(docs, bib_keys, targets))
-    return last_stats(conn) if result.status == "applied" else None
+    findings = lint_docs(docs, bib_keys, targets)
+    applied = store and execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys), who, "system").status == "applied"
+    snapshot_id = current_snapshot(conn)["id"]
+    conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (LINTED_KEY, str(snapshot_id)))
+    record_findings(conn, snapshot_id, findings)  # commits the meta row with the findings
+    return last_stats(conn) if applied else None
+
+
+def _linted(conn: sqlite3.Connection, snap: sqlite3.Row) -> bool:
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (LINTED_KEY,)).fetchone()
+    return row is not None and row[0] == str(snap["id"])
 
 
 def _apply_settings(conn: sqlite3.Connection, paper: PaperConfig, who: str) -> None:
@@ -96,29 +112,34 @@ def sync_paper(cfg: Config, key: str, force: bool = False, fetch: bool = True) -
 
 
 def _sync_locked(cfg: Config, paper: PaperConfig, force: bool, fetch: bool) -> SyncReport:
-    key, who, started = paper.key, actor(), _now()
-    mirror = Mirror.ensure(cfg.mirror_path(key), paper.source_clone)
-    if fetch:
-        mirror.fetch()
-    sha = mirror.head(paper.branch)
+    key, who, started, sha = paper.key, actor(), _now(), None
     conn = connect(cfg.db_path(key))
     try:
         try:
+            mirror = Mirror.ensure(cfg.mirror_path(key), paper.source_clone)
+            if fetch:
+                mirror.fetch()
+            sha = mirror.head(paper.branch)
             vault = cfg.vault_path(key)
             for cmd in ingest_user_edits(conn, vault, main=paper.main):
                 execute(conn, cmd, who, "vault")
             snap = current_snapshot(conn)
-            changed = force or snap is None or snap["sha"] != sha
-            stats = _snapshot(conn, mirror, paper, who) if changed else None
+            new_sha = force or snap is None or snap["sha"] != sha
+            stats = None
+            if new_sha or not _linted(conn, snap):
+                stats = _snapshot(conn, mirror, paper, who, store=new_sha)
             changed = stats is not None
             _apply_settings(conn, paper, who)
             write = write_vault(conn, vault, render_vault(conn, paper), main=paper.main)
             commit_vault(vault, cfg.vault_git_path(key), f"papergraph: {key}: {sha}")
             findings_open = conn.execute("SELECT count(*) FROM findings WHERE status='open'").fetchone()[0]
         except BaseException:
-            if conn.in_transaction:
-                conn.rollback()
-            _record_run(conn, started, sha, None, "error")
+            try:
+                if conn.in_transaction:
+                    conn.rollback()
+                _record_run(conn, started, sha, None, "error")
+            except Exception:
+                pass  # the original failure is what matters
             raise
         _record_run(conn, started, sha, len(write.written), "ok")
     finally:
@@ -126,7 +147,7 @@ def _sync_locked(cfg: Config, paper: PaperConfig, force: bool, fetch: bool) -> S
     return SyncReport(key, sha, changed, stats, findings_open, write)
 
 
-def _record_run(conn: sqlite3.Connection, started: str, sha: str, files_written: int | None, status: str) -> None:
+def _record_run(conn: sqlite3.Connection, started: str, sha: str | None, files_written: int | None, status: str) -> None:
     conn.execute("INSERT INTO sync_runs(started_at, finished_at, sha, files_written, status) VALUES(?,?,?,?,?)",
                  (started, _now(), sha, files_written, status))
     conn.commit()

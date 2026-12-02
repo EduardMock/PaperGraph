@@ -49,3 +49,26 @@ def test_config_settings_applied_once(cfg, capsys):
     assert db.execute("SELECT count(*) FROM events WHERE command IN ('SetWordTarget','SetSectionMode')").fetchone()[0] == 2
     assert db.execute("SELECT count(*) FROM findings WHERE rule='word-budget'").fetchone()[0] == 1
     assert db.execute("SELECT count(*) FROM sync_runs WHERE status='ok'").fetchone()[0] == 2
+
+def test_lint_failure_is_retried(cfg, monkeypatch):
+    import papergraph.sync as sync_mod
+    real = sync_mod.record_findings
+    def boom(*a, **k): raise RuntimeError("lint store failed")
+    monkeypatch.setattr(sync_mod, "record_findings", boom)
+    with pytest.raises(RuntimeError, match="lint store failed"): sync_paper(cfg, "MINI")
+    db = connect(cfg.db_path("MINI"))
+    assert db.execute("SELECT status FROM sync_runs").fetchall()[-1][0] == "error"
+    assert db.execute("SELECT count(*) FROM findings").fetchone()[0] == 0
+    monkeypatch.setattr(sync_mod, "record_findings", real)
+    r = sync_paper(cfg, "MINI")
+    assert not r.changed and r.findings_open == 3
+    assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+
+def test_fetch_failure_records_error_run(cfg, repos, monkeypatch):
+    from papergraph.gitmirror import Mirror
+    def boom(self): raise RuntimeError("git fetch failed: auth")
+    monkeypatch.setattr(Mirror, "fetch", boom)
+    with pytest.raises(RuntimeError, match="auth"): sync_paper(cfg, "MINI")
+    assert main(["--config", str(cfg.root / "config.toml"), "sync", "--paper", "MINI"]) == 1
+    rows = connect(cfg.db_path("MINI")).execute("SELECT status, sha FROM sync_runs").fetchall()
+    assert [tuple(r) for r in rows] == [("error", None), ("error", None)]
