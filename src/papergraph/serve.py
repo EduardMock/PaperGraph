@@ -28,7 +28,7 @@ from papergraph.store import current_snapshot
 from papergraph.texlex import lex
 from papergraph.textnorm import text_hash
 from papergraph.vaultview import OWN_DIR, list_vault, read_note
-from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _safe, _View
+from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _safe, _View, section_name
 
 _SI = re.compile(r"^(Figure|Table) S(\d+)$")
 _SHOWN = ("section", "abstract", "paragraph") + _FLOAT_KINDS
@@ -96,7 +96,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None =
     nodes: dict[str, dict] = {}
     for u in shown:
         if u["kind"] == "section":
-            title = _plain(u["title"]) or "(untitled)"
+            title = section_name(u["title"])
         elif u["kind"] in _FLOAT_KINDS:
             title = v.float_name(u)
         elif u["kind"] == "abstract":

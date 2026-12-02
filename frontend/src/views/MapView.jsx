@@ -193,9 +193,10 @@ function Outline() {
 
 /** The Map has two faces: the paper in reading order, and the same units as a graph. */
 export default function MapView() {
-  const { mapMode, setMapMode, issuesOnly, setIssuesOnly, showAll, setShowAll, compact, setCompact, foldAll,
+  const { ix, mapMode, setMapMode, issuesOnly, setIssuesOnly, showAll, setShowAll, compact, setCompact, foldAll,
     graphOpts, setGraphOpts, flagFilter, setFlagFilter } = useApp();
   const graph = mapMode === "graph";
+  const hasSI = ix.roots.some((n) => !n.main);
   const set = (key, setter, value) => { store.set(key, value); setter(value); };
   return (
     <div className={cls("mapwrap", graph && "asgraph")}>
@@ -210,7 +211,7 @@ export default function MapView() {
         {graph ? (
           <>
             <button className="chipbtn" aria-pressed={graphOpts.cites} onClick={() => setGraphOpts({ ...graphOpts, cites: !graphOpts.cites })} title="Show the references and which paragraphs share them">References</button>
-            <button className="chipbtn" aria-pressed={graphOpts.si} onClick={() => setGraphOpts({ ...graphOpts, si: !graphOpts.si })} title="Include the Supporting Information">SI</button>
+            {hasSI && <button className="chipbtn" aria-pressed={graphOpts.si} onClick={() => setGraphOpts({ ...graphOpts, si: !graphOpts.si })} title="Include the Supporting Information">SI</button>}
             <span className="hint tip">Scroll to zoom, drag to pan, drag a node to move it.</span>
           </>
         ) : (

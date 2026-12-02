@@ -16,6 +16,7 @@ from papergraph.store import current_snapshot, doc_parts
 from papergraph.textnorm import to_plain
 
 NOTES_HEADING = "## Notes"
+UNTITLED = "(untitled)"  # how a section with an empty title is shown everywhere
 NOTES_MARKER = "<!-- papergraph: everything below this line is kept on regeneration -->"
 
 _FLOAT_KINDS = ("figure", "table")
@@ -40,6 +41,11 @@ def _safe(text: str | None) -> str:
 
 def _plain(tex: str | None) -> str:
     return _safe(to_plain(tex or ""))
+
+
+def section_name(title: str | None) -> str:
+    """Display title of a section: its plain title, or UNTITLED."""
+    return _plain(title) or UNTITLED
 
 
 def _first_words(text: str | None, n: int = 8) -> str:
@@ -221,10 +227,10 @@ class _View:
 
     def section_title(self, uid: str | None) -> str:
         r = self.by_id.get(uid) if uid else None
-        return _plain(r["title"]) if r is not None and r["title"] else ""
+        return section_name(r["title"]) if r is not None and r["kind"] == "section" else ""
 
     def section_link(self, r: sqlite3.Row) -> str:
-        return _link(self.path(r), _plain(r["title"]) or r["slug"])
+        return _link(self.path(r), section_name(r["title"]))
 
     def float_name(self, r: sqlite3.Row) -> str:
         return f"{_FLOAT_NAME.get(r['kind'], 'Figure')} {r['label'] or r['slug']}"
@@ -321,7 +327,7 @@ def _section(v: _View, s: sqlite3.Row) -> str:
         ("status", "active" if live else "removed"), ("words", s["words"]),
         ("word_target", v.word_target(s["id"])), ("mode", v.mode(s["id"])),
         *v.flag_tags(s["id"], "papergraph/section"), ("generated", True)])
-    lines += ["", f"# {_plain(s['title']) or s['slug']}"]
+    lines += ["", f"# {section_name(s['title'])}"]
     nav = []
     parent = v.by_id.get(s["parent_id"]) if s["parent_id"] else None
     if parent is not None and parent["slug"]:
@@ -458,7 +464,7 @@ def _marks(v: _View) -> str:
         if u is None:
             return [uid, "", "", ""]
         if u["kind"] == "section":
-            what = _plain(u["title"]) or u["slug"]
+            what = section_name(u["title"])
         elif u["kind"] in _FLOAT_KINDS:
             what = v.float_name(u)
         else:

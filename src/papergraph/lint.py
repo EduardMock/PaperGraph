@@ -16,6 +16,7 @@ from papergraph.texparse import ParsedDoc, block_section, section_parent, with_p
 from papergraph.textnorm import count_words, text_macros, to_plain
 
 OVERSIZE = 3000
+UNTITLED = "(untitled)"   # as vault.render.UNTITLED; lint must not import the vault
 MIN_KEY_LEN = 6
 
 _CITE_CMD = re.compile(
@@ -178,9 +179,9 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
             if s.starred:
                 continue
             if s.label is None and labelled and s.level <= 3:
-                add("section-unlabelled", "info", doc, s.line, f"Section '{s.title}' has no label", skey(s))
+                add("section-unlabelled", "info", doc, s.line, f"Section '{s.title or UNTITLED}' has no label", skey(s))
             if (di, si) not in has_para and (di, si) not in kids:
-                add("section-empty", "warn", doc, s.line, f"Section '{s.title}' is empty", skey(s))
+                add("section-empty", "warn", doc, s.line, f"Section '{s.title or UNTITLED}' is empty", skey(s))
 
         if word_targets:
             for si, s in enumerate(doc.sections):

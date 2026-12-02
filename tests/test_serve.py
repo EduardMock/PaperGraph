@@ -254,3 +254,16 @@ def test_references_from_named_bib_files_and_bibitems(cfg, repos, mini_dir):
     conn.close()
     assert refs["fisher1936"]["in_bib"] and refs["extra2020"]["title"] == "Extra"
     assert refs["inline99"]["in_bib"] and "Inline" in refs["inline99"]["title"]
+
+
+def test_eps_and_more_graphics(tmp_path):
+    import shutil
+    from papergraph.preview import image, resolve_graphic
+    tree = ["fig/a.eps", "fig/b.gif", "fig/c.webp", "fig/d.ps"]
+    assert [resolve_graphic(n, tree) for n in ("a", "b", "c", "fig/d")] == tree
+    eps = (b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 20 10\nnewpath 0 0 moveto 20 10 lineto stroke\n")   # no showpage, as in many EPS files
+    data, ctype = image(eps, "fig/a.eps", tmp_path)
+    if shutil.which("gs"):
+        assert ctype == "image/png" and data.startswith(b"\x89PNG") and list(tmp_path.glob("*.png"))
+    else:
+        assert ctype == "application/postscript"
