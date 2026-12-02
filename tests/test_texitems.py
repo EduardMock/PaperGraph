@@ -72,3 +72,13 @@ def test_cite_variants_extracted():
     d = parse_tex("\\begin{document}\n\\section{A}\nAs shown \\citealp{alpha2001} by \\citeauthor*{beta2002}.\n"
                   "\\end{document}\n", "main.tex")
     assert [(r.kind, r.target) for r in extract_refs(d)] == [("cite", "alpha2001"), ("cite", "beta2002")]
+
+
+def test_bib_files_and_items():
+    from papergraph.texitems import bib_files, bib_items
+    d = parse_tex("\\addbibresource{x.bib}\n\\begin{document}\n\\bibliography{a,sub/b}\n"
+                  "\\begin{thebibliography}{1}\n\\bibitem{k1} One.\n\\bibitem[Lee]{ k2 } Two.\n"
+                  "\\end{thebibliography}\n\\end{document}\n", "m.tex")
+    assert bib_files([d], {"a.bib", "sub/b.bib", "x.bib", "other.bib"}) == ["x.bib", "a.bib", "sub/b.bib"]
+    assert bib_files([d], {"other.bib", "z/y.bib"}) == ["other.bib", "z/y.bib"]    # fallback: every .bib
+    assert bib_items(d) == {"k1": "One.", "k2": "Two."}

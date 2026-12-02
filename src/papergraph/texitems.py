@@ -5,7 +5,9 @@ text. Only the document body is considered, so preamble banners never become dor
 """
 from __future__ import annotations
 
+import posixpath
 import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from papergraph.texlex import Comment, Span, line_of
@@ -54,6 +56,9 @@ _BANNER = re.compile(r"^[\s%\W_]*$")
 _THREE_WORDS = re.compile(r"[A-Za-z]+(?:\s+[A-Za-z]+){2}")
 _BIB_KEY = re.compile(r"@\s*([A-Za-z]+)\s*\{\s*([^,\s{}]+)\s*,")
 _BIB_SKIP = {"comment", "string", "preamble"}
+_BIB_CMD = re.compile(r"\\(?:bibliography|addbibresource|addglobalbib)\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}")
+_BIBITEM = re.compile(r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}")
+_BIBITEM_END = re.compile(r"\\bibitem\b|\\end\s*\{thebibliography\}")
 
 
 def _body_comments(doc: ParsedDoc) -> list[Comment]:
@@ -181,3 +186,35 @@ def extract_dormant(doc: ParsedDoc) -> list[Dormant]:
 
 def parse_bib_keys(bib: str) -> set[str]:
     return {m.group(2) for m in _BIB_KEY.finditer(bib) if m.group(1).lower() not in _BIB_SKIP}
+
+
+def bib_files(docs: Sequence[ParsedDoc], tree: Collection[str]) -> list[str]:
+    """The .bib files of the paper: those named by \\bibliography{a,b} or \\addbibresource{x.bib} in any
+    file (preamble included), relative to the project root or the naming file; else every .bib in the tree."""
+    out: list[str] = []
+    for d in docs:
+        for m in _BIB_CMD.finditer(d.lex.masked):
+            for name in m.group(1).split(","):
+                name = name.strip()
+                if not name:
+                    continue
+                if not name.endswith(".bib"):
+                    name += ".bib"
+                for base in ("", posixpath.dirname(d.file)):
+                    path = posixpath.normpath(posixpath.join(base, name))
+                    if path in tree:
+                        out.append(path)
+                        break
+    return list(dict.fromkeys(out)) or sorted(p for p in tree if p.endswith(".bib"))
+
+
+def bib_items(doc: ParsedDoc) -> dict[str, str]:
+    """Key -> LaTeX text of each \\bibitem of an inline thebibliography."""
+    m = doc.lex.masked
+    out: dict[str, str] = {}
+    for bm in _BIBITEM.finditer(m, doc.body.start, doc.body.end):
+        key = "".join(bm.group(1).split())
+        end = _BIBITEM_END.search(m, bm.end(), doc.body.end)
+        if key:
+            out.setdefault(key, m[bm.end():end.start() if end else doc.body.end].strip())
+    return out

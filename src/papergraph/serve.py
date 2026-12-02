@@ -208,16 +208,23 @@ def image_data(conn: sqlite3.Connection, uid: str, index: int, mirror: Mirror,
 
 def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror | None,
                     library: Library | None) -> dict:
-    """Every reference of the paper: entries of references.bib joined with where they are cited,
-    the Zotero item and whether its PDF text is indexed. Keyed by citation key."""
+    """Every reference of the paper: entries of its .bib files (the ones sync found) and inline
+    \\bibitem entries, joined with where they are cited, the Zotero item and whether its PDF text is
+    indexed. Keyed by citation key."""
     v = _View(conn, paper)
     snap = current_snapshot(conn)
+    row = conn.execute("SELECT value FROM meta WHERE key='bibliography'").fetchone()
+    meta = json.loads(row[0]) if row else {"files": ["references.bib"], "items": {}}
     bib: dict[str, dict[str, str]] = {}
     if mirror is not None and snap is not None:
-        try:
-            bib = parse_bib(mirror.read(snap["sha"], "references.bib"))
-        except (FileNotFoundError, RuntimeError):
-            pass
+        for f in meta.get("files", []):
+            try:
+                for k, e in parse_bib(mirror.read(snap["sha"], f)).items():
+                    bib.setdefault(k, e)
+            except (FileNotFoundError, RuntimeError):
+                pass
+    for k, text in (meta.get("items") or {}).items():
+        bib.setdefault(k, {"type": "bibitem", "title": text})
     caption_float, shown = _caption_floats(v), {u["id"] for u in v.live if u["kind"] in _SHOWN}
     texts = {r["id"]: r["text_plain"] for r in conn.execute(
         "SELECT id, text_plain FROM sentences WHERE retired_snapshot IS NULL")}

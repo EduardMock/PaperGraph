@@ -23,3 +23,17 @@ def test_stray_close():
     assert brace_errors("a} b", Span(0, 4)) == [(1, "unmatched-close")]
     assert brace_errors(r"a\} {b}", Span(0, 7)) == []
     assert brace_errors("{a", Span(0, 2)) == [(0, "unclosed-open")]
+
+
+def test_verbatim_is_masked():
+    from papergraph.texlex import lex
+    src = ("A \\verb|\\end{document}| and \\verb*+%x+ end.\n\\begin{verbatim}\n\\section{Fake}\n% not a comment\n"
+           "\\end{verbatim}\n\\begin{lstlisting}[x]\n\\cite{fake}\n\\end{lstlisting}\n\\begin{comment}\n\\label{f}\n"
+           "\\end{comment}\nAfter % real\n")
+    lx = lex(src)
+    assert len(lx.masked) == len(src) and lx.masked.count("\n") == src.count("\n")
+    for bad in ("end{document}", "%x", "Fake", "not a comment", "fake", "label"):
+        assert bad not in lx.masked
+    assert [c.text for c in lx.comments] == [" real"]
+    assert len(lx.line_starts) == src.count("\n") + 1
+    assert "\\begin{verbatim}" in lx.masked and "\\end{lstlisting}" in lx.masked

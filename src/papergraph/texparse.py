@@ -19,7 +19,7 @@ from papergraph.texlex import LexResult, Span, lex, line_of
 class Section:
     title: str
     label: str | None
-    level: int  # 1 = \section, 2 = \subsection, 3 = \subsubsection
+    level: int  # 1 = \section, 2 = \subsection, 3 = \subsubsection, 4 = \paragraph, 5 = \subparagraph
     starred: bool
     span: Span  # heading start to next heading of level <= own, or body end
     line: int
@@ -39,7 +39,7 @@ class Block:
 
 @dataclass(frozen=True)
 class Float:
-    kind: str  # figure | table
+    kind: str  # table for any *table* environment, else figure
     label: str | None
     span: Span
     line: int
@@ -80,10 +80,18 @@ class ParsedDoc:
 
 _BEGIN_DOC = re.compile(r"\\begin\s*\{document\}")
 _END_DOC = re.compile(r"\\end\s*\{document\}")
-_HEADING = re.compile(r"\\((?:sub){0,2})section(\*?)\s*\{")
+_HEADING = re.compile(r"\\(section|subsection|subsubsection|paragraph|subparagraph)(\*?)\s*(?:\[[^\]]*\]\s*)?\{")
+_LEVEL = {"section": 1, "subsection": 2, "subsubsection": 3, "paragraph": 4, "subparagraph": 5}
+_TITLE_LINES = 5  # a heading title may wrap over this many lines
+_LABEL_IN_TITLE = re.compile(r"\\label\s*\{([^{}\n]*)\}")
 _LABEL = re.compile(r"\\label\s*\{([^{}\n]*)\}")
 _LABEL_AFTER_HEADING = re.compile(r"[ \t]*(?:\n[ \t]*)?\\label\s*\{([^{}\n]*)\}")
-_FLOAT_BEGIN = re.compile(r"\\begin\s*\{(figure|table)(\*?)\}")
+FLOAT_ENVS = ("figure", "table", "scheme", "chart", "graph", "algorithm", "listing", "video", "teaserfigure",
+              "SCfigure", "SCtable", "wrapfigure", "wraptable", "sidewaysfigure", "sidewaystable")
+_FLOAT_BEGIN = re.compile(r"\\begin\s*\{(" + "|".join(FLOAT_ENVS) + r")(\*?)\}")
+# Environments whose body is not paper prose: never split into paragraphs.
+SKIPPED_ENVS = ("thebibliography", "IEEEbiography", "IEEEbiographynophoto")
+_SKIP_BEGIN = re.compile(r"\\begin\s*\{(" + "|".join(SKIPPED_ENVS) + r")\}")
 _GRAPHICS = re.compile(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}")
 _CAPTION = re.compile(r"\\caption\s*(?:\[[^\]]*\])?\s*\{")
 _SRC = re.compile(r"\s*src:\s*(\S+)")
@@ -105,6 +113,7 @@ _NO_PROSE = {
 _INCLUDE = re.compile(
     r"\\(input|include|subfile)\s*\{([^{}\n]*)\}"
     r"|\\(import|subimport)\*?\s*\{([^{}\n]*)\}\s*\{([^{}\n]*)\}")
+_ENV_MARK = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}(?:\s*\[[^\]]*\])?")  # environment names are not prose
 _ARG_OPEN = re.compile(r"\s*(?:\[[^\]]*\])?\s*\{")
 _NO_PROSE_CMD = re.compile(r"\\(" + "|".join(_NO_PROSE) + r")\b\*?")
 
@@ -171,7 +180,7 @@ def parse_tex(source: str, file: str, abstract_macro: str | None = None, include
     regions = [(lead, first)] if lead < first else []
     regions += [(content_start, headings[hi + 1][0] if hi + 1 < len(headings) else body.end)
                 for hi, (_, content_start, *_) in enumerate(headings)]
-    holes = float_spans + [b.span for b in blocks if b.kind == "abstract"]
+    holes = float_spans + [b.span for b in blocks if b.kind == "abstract"] + _skipped(m, body)
     for lo, hi in regions:
         for seg in _subtract(Span(lo, hi), holes):
             for para in _paragraphs(source, m, seg):
@@ -341,21 +350,44 @@ def _trim(m: str, span: Span) -> Span | None:
 
 
 def _headings(m: str, source: str, body: Span) -> list[tuple[int, int, str, str | None, int, bool]]:
-    """(start, content_start, title, label, level, starred) per heading, in order."""
+    """(start, content_start, title, label, level, starred) per heading, in order.
+
+    The title runs to its matching brace, over a few lines at most; a \\label inside it is the
+    section's label and leaves the title, as does one right after the heading."""
     out = []
     for hm in _HEADING.finditer(m, body.start, body.end):
-        eol = _line_end(m, hm.end(), body.end)
-        close = _match_brace(m, hm.end() - 1, eol)
-        title_end = close if close is not None else eol
-        content_start = close + 1 if close is not None else eol
-        label = None
+        hi = hm.end()
+        for _ in range(_TITLE_LINES):
+            hi = _line_end(m, hi, body.end) + 1
+        hi = min(hi, body.end)
+        close = _match_brace(m, hm.end() - 1, hi)
+        if close is None:
+            close_at = _line_end(m, hm.end(), body.end)
+            title_end, content_start = close_at, close_at
+        else:
+            title_end, content_start = close, close + 1
+        title, label = source[hm.end():title_end], None
+        lt = _LABEL_IN_TITLE.search(m, hm.end(), title_end)
+        if lt:
+            label = lt.group(1).strip()
+            title = source[hm.end():lt.start()] + source[lt.end():title_end]
         lm = _LABEL_AFTER_HEADING.match(m, content_start, body.end)
         if lm:
-            label = lm.group(1).strip()
+            label = label or lm.group(1).strip()
             content_start = lm.end()
-        level = len(hm.group(1)) // 3 + 1
-        out.append((hm.start(), content_start, source[hm.end():title_end].strip(), label, level,
+        out.append((hm.start(), content_start, " ".join(title.split()), label, _LEVEL[hm.group(1)],
                     hm.group(2) == "*"))
+    return out
+
+
+def _skipped(m: str, body: Span) -> list[Span]:
+    """Spans of the non-prose environments (bibliography, biographies), to the body end when unclosed."""
+    out = []
+    for sm in _SKIP_BEGIN.finditer(m, body.start, body.end):
+        if out and sm.start() < out[-1].end:
+            continue
+        em = re.compile(r"\\end\s*\{" + sm.group(1) + r"\}").search(m, sm.end(), body.end)
+        out.append(Span(sm.start(), em.end() if em else body.end))
     return out
 
 
@@ -375,13 +407,19 @@ def _sections(lx: LexResult, headings, body: Span) -> list[Section]:
 def _floats(lx: LexResult, body: Span, headings):
     """(kind, span, label, graphics, src, caption_inner_span) per float, in order."""
     m = lx.masked
-    starts = [fm.start() for fm in _FLOAT_BEGIN.finditer(m, body.start, body.end)]
-    stops = sorted([*starts, *(h[0] for h in headings), body.end])
+    begins = list(_FLOAT_BEGIN.finditer(m, body.start, body.end))
+    stops = sorted([*(h[0] for h in headings), body.end])
     out = []
-    for fm in _FLOAT_BEGIN.finditer(m, body.start, body.end):
-        # an unclosed float stops at the next float, heading or body end
+    for fm in begins:
+        if out and fm.start() < out[-1][1].end:
+            continue   # a float inside a float (a wrapfigure in a figure) is part of the outer one
+        # an unclosed float stops at the next float of its own kind, the next heading or the body end
         limit = next(s for s in stops if s > fm.start())
+        same = next((b.start() for b in begins if b.start() > fm.start() and b.group(0) == fm.group(0)), limit)
+        limit = min(limit, same)
         em = re.compile(r"\\end\s*\{" + fm.group(1) + re.escape(fm.group(2)) + r"\}").search(m, fm.end(), limit)
+        if em is None:
+            limit = min(limit, next((b.start() for b in begins if b.start() > fm.start()), limit))
         span = Span(fm.start(), em.end() if em else limit)
         lm = _LABEL.search(m, span.start, span.end)
         graphics = [g.group(1).strip() for g in _GRAPHICS.finditer(m, span.start, span.end)]
@@ -397,7 +435,8 @@ def _floats(lx: LexResult, body: Span, headings):
         if cm:
             close = _match_brace(m, cm.end() - 1, span.end)
             cap = Span(cm.end(), close if close is not None else (em.start() if em else span.end))
-        out.append((fm.group(1), span, lm.group(1).strip() if lm else None, graphics, src, cap))
+        kind = "table" if "table" in fm.group(1).lower() else "figure"
+        out.append((kind, span, lm.group(1).strip() if lm else None, graphics, src, cap))
     return out
 
 
@@ -441,12 +480,13 @@ def _close_run(m: str, run: Span, out: list[Span]) -> None:
 
 
 def _has_prose(text: str) -> bool:
-    """Whether text holds prose: letters left after removing display math and known no-prose commands.
+    """Whether text holds prose: letters left after removing display math, environment markers and
+    known no-prose commands.
 
     Only the arguments of the commands in ``_NO_PROSE`` are discarded; an argument whose
     brace never closes keeps the rest of the text, so an unbalanced brace cannot drop prose.
     """
-    text = _DISPLAY_ATOM.sub(" ", text)
+    text = _ENV_MARK.sub(" ", _DISPLAY_ATOM.sub(" ", text))
     kept: list[str] = []
     pos = 0
     for cm in _NO_PROSE_CMD.finditer(text):

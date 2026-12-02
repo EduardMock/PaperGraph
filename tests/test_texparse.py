@@ -137,3 +137,48 @@ def test_project_cycles_and_missing_si():
                              "sec/si-part.tex": "\\section{Extra}\nMore.\n"})
     docs = _project(files, si="si.tex")
     assert [(d.file, d.part) for d in docs][-2:] == [("si.tex", "si"), ("sec/si-part.tex", "si")]
+
+
+def test_verbatim_hides_structure():
+    d = parse_tex(_wrap("\\section{A}\nWrite \\verb|\\end{document}| at the end:\n\\begin{verbatim}\n"
+                        "\\section{Fake}\n\\label{fake}\n\\end{verbatim}\n\nLast \\verb+\\section{#1}+ words.\n"), "x.tex")
+    assert [s.title for s in d.sections] == ["A"] and "fake" not in d.labels
+    assert len(_paras(d)) == 2 and d.lex.source[_paras(d)[1].span.start:].startswith("Last")
+
+
+def test_lone_environment_markers_are_not_paragraphs():
+    d = parse_tex(_wrap("\\section{A}\nText.\n\n\\begin{acknowledgement}\n\nThanks.\n\n\\end{acknowledgement}\n"), "x.tex")
+    assert [d.lex.source[b.span.start:b.span.end] for b in _paras(d)] == ["Text.", "Thanks."]
+
+
+def test_bibliography_and_biographies_are_not_paragraphs():
+    d = parse_tex(_wrap("\\section{End}\nLast words.\n\n\\appendix\n\n\\begin{thebibliography}{00}\n\\bibitem{a}\n"
+                        "A. Author, Title, 1994.\n\n\\bibitem{b} B. Author.\n\\end{thebibliography}\n\n"
+                        "\\begin{IEEEbiography}{Jane Doe}\nBiography text here.\n\\end{IEEEbiography}\n\n"
+                        "\\begin{IEEEbiographynophoto}{John Doe}\nMore biography.\n\\end{IEEEbiographynophoto}\n"), "x.tex")
+    assert [d.lex.source[b.span.start:b.span.end] for b in _paras(d)] == ["Last words."]
+
+
+def test_heading_titles_labels_and_levels():
+    d = parse_tex(_wrap("\\section[Short]{\\label{sec:one}First heading:\\protect\\\\ The line\nbreak was forced}\n"
+                        "Body one.\n\\subsection{Second\\label{sec:two}}\nBody two.\n\\paragraph{Run-in} Text of it.\n"
+                        "\\subparagraph*{Deeper}\nDeep text.\n\\section{}\nEmpty title.\n"), "x.tex")
+    assert [(s.title, s.label, s.level) for s in d.sections] == [
+        ("First heading:\\protect\\\\ The line break was forced", "sec:one", 1), ("Second", "sec:two", 2),
+        ("Run-in", None, 4), ("Deeper", None, 5), ("", None, 1)]
+    assert d.sections[2].parent == 1 and d.sections[3].parent == 2 and d.sections[3].starred
+    assert [d.lex.source[b.span.start:b.span.end] for b in _paras(d)][:3] == ["Body one.", "Body two.", "Text of it."]
+
+
+def test_float_environments():
+    envs = ["scheme", "chart", "graph", "algorithm", "listing", "video", "teaserfigure", "SCfigure", "wrapfigure",
+            "sidewaysfigure", "sidewaystable", "figure*", "table*", "wraptable"]
+    body = "".join(f"\\begin{{{e}}}{{r}}\\includegraphics{{g{i}}}\\caption{{Cap {i}.}}\\label{{f:{i}}}\\end{{{e}}}\n"
+                   for i, e in enumerate(envs))
+    d = parse_tex(_wrap("\\section{A}\nText.\n" + body +
+                        "\\begin{figure}\\begin{wrapfigure}{r}\\caption{In.}\\end{wrapfigure}\\label{outer}\\end{figure}\n"),
+                  "x.tex")
+    got = [(f.kind, f.label) for f in d.floats]
+    assert got[:len(envs)] == [("table" if "table" in e else "figure", f"f:{i}") for i, e in enumerate(envs)]
+    assert len(d.floats) == len(envs) + 1 and d.floats[-1].label == "outer"
+    assert all(f.caption is not None for f in d.floats) and _paras(d)[0].span.end < d.floats[0].span.start
