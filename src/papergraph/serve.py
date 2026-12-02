@@ -7,6 +7,7 @@ edit; `--read-only` turns it off.
 from __future__ import annotations
 
 import errno
+import getpass
 import json
 import re
 import shutil
@@ -48,6 +49,13 @@ def _owner(units: list[sqlite3.Row], file: str | None, line: int | None) -> str 
 
 Action = Callable[[dict], "tuple[str, str | None]"]
 _MAX_BODY = 500_000
+
+
+def _user() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:   # no passwd entry for this uid
+        return ""
 
 
 def _caption_floats(v: _View) -> dict[str, str]:
@@ -146,6 +154,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None =
         if uid in nodes:
             nodes[uid]["flag"] = flag
     return {"paper": paper.key, "sha": v.sha, "main": paper.main, "vault": vault, "vault_path": vault_path, "editable": editable,
+            "server_user": _user(),   # for the mount command the page suggests
             "flags": list(FLAGS), "links": [k for k in links if k["src"] in nodes and k["dst"] in nodes],
             "nodes": list(nodes.values()), "edges": list(edges.values())}
 

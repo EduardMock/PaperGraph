@@ -67,6 +67,9 @@ Other commands: `todos`, `search`, `show FILE:LINE`, `dismiss FINGERPRINT`.
 The app binds to `127.0.0.1`. Reach it from another machine with an SSH tunnel or a private network such as
 Tailscale; `scripts/papergraph-app.sh` keeps both the app and a userspace Tailscale running.
 
+The vaults live in one folder on the server (`vaults_root` in `config.toml`). To open them in Obsidian on another
+machine, mount that folder there: `scripts/mount-vaults.sh USER@HOST` (add `--auto` to mount at every login).
+
 ## Working in the app
 
 | Do this | With |

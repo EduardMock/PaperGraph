@@ -267,6 +267,7 @@ button.folderhead:hover { background: var(--sunk); }
 .setup summary { cursor: pointer; color: var(--ink); font-weight: 500; }
 .setup p { margin: 8px 0; } .setup code { display: block; padding: 6px 8px; overflow-wrap: anywhere; font-size: 11px; }
 .setup .actions { flex-wrap: wrap; }
+.setup code.inline { display: inline; padding: 1px 4px; }
 .check { display: flex; gap: 6px; align-items: center; margin-top: 10px; cursor: pointer; }
 .notepane { padding: 0 40px 100px; max-width: 860px; min-width: 0; }
 .notepane.wide { max-width: none; padding: 0 0 60px; }

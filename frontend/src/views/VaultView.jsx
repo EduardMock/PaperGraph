@@ -57,6 +57,8 @@ function Tree({ files, current, open, q, order }) {
 export default function VaultView() {
   const { G, vault, route, go, version, q, act, loadVault, obsidian, setObsidian } = useApp();
   const remote = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);   // the browser is not on the server
+  const sshHost = `${G.server_user ? G.server_user + "@" : ""}${location.hostname}`;
+  const mountCmd = `mkdir -p ~/obsidian && sshfs ${sshHost}:${(G.vault_path || "").replace(/\/[^/]+\/?$/, "")} ~/obsidian -o reconnect,ServerAliveInterval=15`;
   const [note, setNote] = useState(null);
   const [missing, setMissing] = useState(false);
   const [draft, setDraft] = useState(null);           // {path, content, base} while editing one of the user's notes
@@ -121,12 +123,13 @@ export default function VaultView() {
             <code>{G.vault_path}</code>
             {remote && (
               <>
-                <p><b>On this device:</b> the folder is not here. Mount it from the server, then open the mounted folder as a vault:</p>
-                <code>mkdir -p ~/{G.vault} && sshfs {location.hostname}:{G.vault_path} ~/{G.vault}</code>
+                <p><b>On this device:</b> the folder is not here. Mount the server's Obsidian folder, then open <code className="inline">~/obsidian/{G.vault}</code> as a vault:</p>
+                <code>{mountCmd}</code>
+                <p>To mount it at every login, run <code className="inline">scripts/mount-vaults.sh {sshHost} --auto</code> from the PaperGraph repository on this device.</p>
               </>
             )}
             <div className="actions">
-              <button className="ghost small" onClick={() => navigator.clipboard?.writeText(remote ? `mkdir -p ~/${G.vault} && sshfs ${location.hostname}:${G.vault_path} ~/${G.vault}` : G.vault_path)}>Copy</button>
+              <button className="ghost small" onClick={() => navigator.clipboard?.writeText(remote ? mountCmd : G.vault_path)}>Copy</button>
               <a className="ghost small" href="obsidian://choose-vault">Vault list</a>
             </div>
             <label className="check"><input type="checkbox" checked={obsidian} onChange={(e) => setObsidian(e.target.checked)} /> Show Obsidian buttons on this device</label>
