@@ -1,7 +1,8 @@
-"""Read-only graph viewer: `papergraph serve KEY` serves one page and its JSON on 127.0.0.1.
+"""Graph viewer: `papergraph serve KEY` serves one page and its JSON on 127.0.0.1.
 
-The page is reached through an SSH tunnel. Every request reads the SQLite state read-only, so a
-sync running at the same time is picked up on reload and nothing here can change the state.
+The page is reached through an SSH tunnel or the tailnet. GET requests read the SQLite state
+read-only. The one write is POST /api/note, which goes through the command layer like any other
+edit; `--read-only` turns it off.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import json
 import re
 import sqlite3
 import sys
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
@@ -20,6 +22,7 @@ from papergraph.gitmirror import Mirror
 from papergraph.preview import image, resolve_graphic, table_rows
 from papergraph.store import current_snapshot
 from papergraph.texlex import lex
+from papergraph.textnorm import text_hash
 from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _View
 
 _SI = re.compile(r"^(Figure|Table) S(\d+)$")
@@ -39,7 +42,12 @@ def _owner(units: list[sqlite3.Row], file: str | None, line: int | None) -> str 
     return best["id"] if best is not None else None
 
 
-def graph_data(conn: sqlite3.Connection, paper: PaperConfig) -> dict:
+SaveNote = Callable[[str, str, "str | None"], "tuple[str, str | None]"]
+_MAX_BODY = 200_000
+
+
+def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None = None,
+               editable: bool = False) -> dict:
     """Nodes (sections, abstract, paragraphs, floats) and edges (\\ref and SI mentions) of the
     current snapshot, with findings, todos and notes attached to the unit they sit in."""
     v = _View(conn, paper)
@@ -77,6 +85,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig) -> dict:
             "target": v.word_target(u["id"]) if u["kind"] == "section" else None,
             "path": v.path(u) if u["kind"] == "section" or u["kind"] in _FLOAT_KINDS else None,
             "note": (v.notes.get(u["id"]) or "").strip(), "findings": [], "todos": [], "cites": [],
+            "note_hash": text_hash(v.notes[u["id"]]) if u["id"] in v.notes else None,
             "images": len(json.loads(u["extra"] or "{}").get("graphics") or []) if u["kind"] in _FLOAT_KINDS else 0,
         }
 
@@ -113,7 +122,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig) -> dict:
         if uid in nodes:
             nodes[uid]["todos"].append({"state": t["state"], "line": t["line"], "text": _plain(t["text"])})
 
-    return {"paper": paper.key, "sha": v.sha, "main": paper.main,
+    return {"paper": paper.key, "sha": v.sha, "main": paper.main, "vault": vault, "editable": editable,
             "nodes": list(nodes.values()), "edges": list(edges.values())}
 
 
@@ -169,7 +178,9 @@ def _page() -> bytes:
 
 
 def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
-                mirror: Mirror | None = None, cache_dir: Path | None = None) -> ThreadingHTTPServer:
+                mirror: Mirror | None = None, cache_dir: Path | None = None,
+                vault: str | None = None, save_note: SaveNote | None = None) -> ThreadingHTTPServer:
+    """`save_note(owner_id, body, base_hash)` makes notes editable; without it the server is read-only."""
     page = _page()
 
     class Handler(BaseHTTPRequestHandler):
@@ -199,7 +210,7 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
             conn.row_factory = sqlite3.Row
             try:
                 if url.path == "/api/graph":
-                    self._json(graph_data(conn, paper))
+                    self._json(graph_data(conn, paper, vault, save_note is not None))
                 elif url.path == "/api/unit":
                     self._json(unit_data(conn, paper, q.get("id", ""), mirror))
                 else:
@@ -213,6 +224,32 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
             finally:
                 conn.close()
 
+        def do_POST(self) -> None:  # noqa: N802
+            if urlsplit(self.path).path != "/api/note" or save_note is None:
+                return self._send(404, b"not found", "text/plain")
+            origin = self.headers.get("Origin")
+            if origin is not None and urlsplit(origin).netloc != self.headers.get("Host"):
+                return self._send(403, b"cross-origin request refused", "text/plain")
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                return self._send(415, b"send application/json", "text/plain")
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+                if not 0 < length <= _MAX_BODY:
+                    raise ValueError
+                data = json.loads(self.rfile.read(length))
+                owner, body, base = data["id"], data["body"], data.get("base_hash")
+                if not isinstance(owner, str) or not isinstance(body, str) or not isinstance(base, (str, type(None))):
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                return self._send(400, b"bad request", "text/plain")
+            try:
+                status, reason = save_note(owner, body, base)
+            except ValueError as e:
+                return self._send(400, str(e).encode(), "text/plain")
+            except Exception as e:   # e.g. a sync holds the lock
+                return self._send(503, f"{type(e).__name__}: {e}".encode(), "text/plain")
+            self._json({"status": status, "reason": reason})
+
         def log_message(self, fmt: str, *args) -> None:  # quiet; errors still reach stderr
             pass
 
@@ -220,9 +257,10 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
 
 
 def serve(db_path: Path, paper: PaperConfig, host: str, port: int,
-          mirror: Mirror | None = None, cache_dir: Path | None = None) -> int:
+          mirror: Mirror | None = None, cache_dir: Path | None = None,
+          vault: str | None = None, save_note: SaveNote | None = None) -> int:
     try:
-        server = make_server(db_path, paper, host, port, mirror, cache_dir)
+        server = make_server(db_path, paper, host, port, mirror, cache_dir, vault, save_note)
     except OSError as e:
         if e.errno == errno.EADDRINUSE:
             print(f"papergraph: port {port} on {host} is in use; pick another with --port (0 = any free port)",

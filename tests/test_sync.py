@@ -119,14 +119,14 @@ def test_edit_between_ingest_and_write_survives_sync(cfg, repos, mini_dir, monke
     sync_paper(cfg, "MINI")
     p = cfg.vault_path("MINI") / "sections/introduction.md"
     commit_file(repos, "main.tex", (mini_dir / "main.tex").read_text().replace("groups similar frames", "groups related frames"))
-    real = sync_mod.ingest_user_edits
+    real = sync_mod.apply_user_edits
     def late_edit(*a, **k):
         out = real(*a, **k)
         p.write_text(p.read_text() + "saved during sync\n")
         return out
-    monkeypatch.setattr(sync_mod, "ingest_user_edits", late_edit)
+    monkeypatch.setattr(sync_mod, "apply_user_edits", late_edit)
     r = sync_paper(cfg, "MINI")
     assert r.write.skipped == ["sections/introduction.md"] and p.read_text().endswith("saved during sync\n")
-    monkeypatch.setattr(sync_mod, "ingest_user_edits", real)
+    monkeypatch.setattr(sync_mod, "apply_user_edits", real)
     r = sync_paper(cfg, "MINI")
     assert r.write.skipped == [] and "groups related frames" in p.read_text() and p.read_text().endswith("saved during sync\n")

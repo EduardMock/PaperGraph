@@ -107,6 +107,15 @@ aside li small { color: var(--muted); display: block; }
 aside pre { white-space: pre-wrap; background: var(--bg); padding: 8px; border-radius: 6px; margin: 0; font: inherit; }
 aside .back { margin-bottom: 10px; }
 .empty { color: var(--muted); }
+#note { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+  color: var(--fg); font: inherit; line-height: 1.45; resize: vertical; }
+#note:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.noterow { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.noterow .sub { margin: 0; }
+a.btn { display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px;
+  color: var(--fg); text-decoration: none; background: var(--bg); }
+a.btn:hover, button:disabled:hover { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
 .shot { display: block; width: 100%; margin: 6px 0; border: 1px solid var(--border); border-radius: 8px;
   background: #fff; cursor: zoom-in; }
 iframe.shot { height: 420px; cursor: auto; }
@@ -172,7 +181,7 @@ kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid va
 <script>
 "use strict";
 let G = null, raw = "", byId = new Map(), out = new Map(), inc = new Map(), kidsOf = new Map();
-let elOf = new Map(), boxOf = new Map(), selected = null, hovered = null, showAll = false, updated = null;
+let elOf = new Map(), boxOf = new Map(), selected = null, hovered = null, showAll = false, updated = null, dirty = false;
 const collapsed = new Set();
 const $ = (s) => document.querySelector(s);
 const tree = $("#canvas");
@@ -379,8 +388,16 @@ function detail(id) {
   h += list("Referenced by", (inc.get(id) || []).map((e) => go(e.source)));
   if (n.kind === "section") h += list("Subsections", kids(id).filter((k) => k.kind === "section").map((k) => go(k.id)));
   if (n.cites.length) h += `<h3>Cites (${n.cites.length})</h3><div class="sub">${n.cites.map(esc).join(", ")}</div>`;
-  h += `<h3>Your note</h3>` + (n.note ? `<pre>${esc(n.note)}</pre>`
-    : `<div class="empty">${n.path ? "None yet. Write it under “## Notes” in the vault note " + esc(n.path) + "." : "Notes live on section and figure notes."}</div>`);
+  h += `<h3>Your note</h3>`;
+  if (n.path && G.editable) {
+    h += `<textarea id="note" rows="7" placeholder="Why is this here? What must change? Anything you write is kept across paper edits.">${esc(n.note)}</textarea>`
+      + `<div class="noterow"><button id="save" disabled>Save note</button><span id="saved" class="sub"></span></div>`;
+  } else h += n.note ? `<pre>${esc(n.note)}</pre>` : `<div class="empty">${n.path ? "None yet." : "Notes live on sections, figures and tables."}</div>`;
+  if (n.path && G.vault) {
+    const uri = `obsidian://open?vault=${encodeURIComponent(G.vault)}&file=${encodeURIComponent(n.path.replace(/\.md$/, ""))}`;
+    h += `<div class="noterow"><a class="btn" href="${uri}">Open in Obsidian</a><span class="sub">${esc(n.path)}</span></div>`;
+  }
+  dirty = false;
   $("#detail").innerHTML = h;
   $("#detail").scrollTop = 0;
   fillExtra(n);
@@ -402,6 +419,25 @@ async function fillExtra(n) {
   if ((n.kind === "figure" || n.kind === "table") && !u.images && !u.rows.length) h += `<div class="empty">No image or table body found for this float.</div>`;
   box.innerHTML = h;
 }
+async function saveNote() {
+  const n = byId.get(selected), box = $("#note"), msg = $("#saved");
+  if (!n || !box) return;
+  $("#save").disabled = true;
+  msg.textContent = "Saving…";
+  try {
+    const r = await fetch("api/note", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id: n.id, body: box.value, base_hash: n.note_hash})});
+    if (!r.ok) throw new Error(await r.text());
+    const res = await r.json();
+    dirty = false;
+    await load(false);
+    $("#saved").textContent = res.reason === "stale-base"
+      ? "Saved. The note had changed elsewhere, so both versions were kept." : "Saved to the vault.";
+  } catch (e) {
+    msg.textContent = `Not saved: ${e.message || e}`;
+    $("#save").disabled = false;
+  }
+}
 function zoom(html) { $("#lightbox").innerHTML = html; $("#lightbox").classList.add("open"); }
 function gallery() {
   const floats = G.nodes.filter((n) => n.kind === "figure" || n.kind === "table");
@@ -417,6 +453,8 @@ function gallery() {
   $("#gallery").classList.add("open");
 }
 function select(id, scroll) {
+  if (dirty && id !== selected && !confirm("Discard the unsaved note?")) return;
+  dirty = false;
   selected = id;
   if (id) {
     for (let p = byId.get(id).parent; p; p = byId.get(p).parent) setCollapsed(p, false);
@@ -466,7 +504,7 @@ async function load(first) {
     if (G.nodes.some((n) => n.id === want)) selected = want;
   }
   build();
-  if (selected) detail(selected); else overview();
+  if (selected) { if (!dirty) detail(selected); } else overview();
   if (first && selected) elOf.get(selected)?.scrollIntoView({block: "center"});
   setCollapsed("", false);
 }
@@ -486,7 +524,15 @@ tree.addEventListener("mouseover", (e) => {
   if (id !== hovered) { hovered = id; render(); }
 });
 tree.addEventListener("mouseleave", () => { if (hovered) { hovered = null; render(); } });
+$("#detail").addEventListener("input", (e) => {
+  if (e.target.id === "note") { dirty = true; $("#save").disabled = false; $("#saved").textContent = ""; }
+});
+$("#detail").addEventListener("keydown", (e) => {
+  if (e.target.id === "note" && (e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); saveNote(); }
+});
+window.addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 $("#detail").addEventListener("click", (e) => {
+  if (e.target.id === "save") return saveNote();
   if (e.target.closest("[data-overview]")) return select(null);
   if (e.target.matches("img.shot")) return zoom(`<img alt="" src="${e.target.src}">`);
   if (e.target.closest("[data-zoom-table]")) return zoom($("#extra .tablewrap").outerHTML);
@@ -526,6 +572,7 @@ document.addEventListener("keydown", (e) => {
     for (const o of document.querySelectorAll(".overlay.open")) o.classList.remove("open");
     return;
   }
+  if (e.target.id === "note") return;
   if (e.key === "/" && document.activeElement !== $("#q")) { e.preventDefault(); $("#q").focus(); $("#q").select(); }
   else if (e.key === "Escape") {
     if ($("#q").value) { $("#q").value = ""; applyFilter(); render(); }

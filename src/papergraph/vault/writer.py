@@ -14,7 +14,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from papergraph.commands import SetNote
+from papergraph.commands import SetNote, execute
 from papergraph.store import current_snapshot
 from papergraph.textnorm import text_hash
 from papergraph.vault.render import NOTES_MARKER, owner_of, split_notes
@@ -67,6 +67,27 @@ def ingest_user_edits(conn: sqlite3.Connection, vault: Path, *, main: str) -> li
         if cmd is not None:
             out.append(cmd)
     return out
+
+
+def apply_user_edits(conn: sqlite3.Connection, vault: Path, *, main: str, actor: str) -> int:
+    """Ingest and store: execute each note edit found on disk, then record that disk content as
+    seen in vault_files. After this, a file that still differs from the stored note differs because
+    the note changed elsewhere (page, CLI, a stale-base merge), so write_vault may replace it; only
+    content saved after this call counts as an edit that is not ingested yet. Returns the number of edits."""
+    vault = Path(vault)
+    rows = conn.execute("SELECT path, sha256, owner_id FROM vault_files WHERE owner_id IS NOT NULL ORDER BY path").fetchall()
+    count = 0
+    for path, sha, owner in rows:
+        disk = _read(vault / path)
+        if disk is None or _sha(disk) == sha:
+            continue
+        cmd = _user_edit(conn, path, disk, owner, _notes(conn), main)
+        if cmd is not None:
+            execute(conn, cmd, actor, "vault")
+            count += 1
+        conn.execute("UPDATE vault_files SET sha256 = ? WHERE path = ?", (_sha(disk), path))
+        conn.commit()
+    return count
 
 
 def _notes(conn: sqlite3.Connection) -> dict[str, str]:

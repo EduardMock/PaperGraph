@@ -14,7 +14,7 @@ from papergraph.gitmirror import Mirror
 from papergraph.invariants import check_invariants
 from papergraph.serve import DEFAULT_PORT, serve
 from papergraph.store import current_sentences, current_units, search
-from papergraph.sync import Locked, actor, sync_paper
+from papergraph.sync import Locked, actor, edit_note, sync_paper
 
 EX_TEMPFAIL = 75
 _TODO_STATES = (("live", "Live"), ("dormant", "Dormant"), ("plain", "Plain"))
@@ -42,6 +42,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("key")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"default {DEFAULT_PORT}; 0 = any free port")
+    s.add_argument("--read-only", action="store_true", help="no note editing from the page")
     s = sub.add_parser("show", help="unit and sentence ids covering FILE:LINE")
     s.add_argument("key")
     s.add_argument("location")
@@ -161,8 +162,9 @@ def _main(a: argparse.Namespace) -> int:
         if not path.is_file():
             print(f"papergraph: {a.key}: no database at {path}; run sync first", file=sys.stderr)
             return 2
+        save = None if a.read_only else (lambda owner, body, base: edit_note(cfg, a.key, owner, body, base))
         return serve(path, cfg.papers[a.key], a.host, a.port, Mirror(cfg.mirror_path(a.key)),
-                     cfg.state_dir / "cache" / "preview")
+                     cfg.state_dir / "cache" / "preview", cfg.vault_path(a.key).name, save)
     conn = connect(cfg.db_path(a.key))
     try:
         return _QUERIES[a.command](conn, a)

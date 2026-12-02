@@ -100,3 +100,72 @@ def test_unit_and_image_endpoints(cfg):
     assert image_data(conn, fig["id"], 0, mirror, None) is None          # figures/pep.pdf is not in the repo
     assert image_data(conn, fig["id"], 5, mirror, None) is None
     conn.close()
+
+
+def test_note_saved_through_page_reaches_vault(cfg):
+    import urllib.error
+    from papergraph.db import connect
+    from papergraph.sync import edit_note, sync_paper
+    sync_paper(cfg, "MINI")
+    paper = cfg.papers["MINI"]
+    save = lambda owner, body, base: edit_note(cfg, "MINI", owner, body, base)
+    server = make_server(cfg.db_path("MINI"), paper, "127.0.0.1", 0, None, None, cfg.vault_path("MINI").name, save)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def post(payload, headers=None):
+        req = urllib.request.Request(base + "/api/note", data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+        return json.loads(urllib.request.urlopen(req).read())
+
+    try:
+        g = json.loads(urllib.request.urlopen(base + "/api/graph").read())
+        assert g["editable"] and g["vault"] == "PaperGraph-MINI"
+        sec = [n for n in g["nodes"] if n["label"] == "sec:methods"][0]
+        para = [n for n in g["nodes"] if n["kind"] == "paragraph"][0]
+        assert post({"id": sec["id"], "body": "cut LDA?", "base_hash": sec["note_hash"]}) == {"status": "applied", "reason": None}
+        note_file = cfg.vault_path("MINI") / "sections/sec-methods.md"
+        assert note_file.read_text().rstrip().endswith("cut LDA?")
+        # a stale base keeps both texts
+        assert post({"id": sec["id"], "body": "second", "base_hash": "0" * 64})["reason"] == "stale-base"
+        assert "cut LDA?" in note_file.read_text() and "second" in note_file.read_text()
+        # an edit made in Obsidian before the save is ingested, not overwritten
+        note_file.write_text(note_file.read_text() + "typed in obsidian\n")
+        g = json.loads(urllib.request.urlopen(base + "/api/graph").read())
+        sec = [n for n in g["nodes"] if n["label"] == "sec:methods"][0]
+        post({"id": sec["id"], "body": "third", "base_hash": sec["note_hash"]})
+        assert "typed in obsidian" in note_file.read_text() and "third" in note_file.read_text()
+        sync_paper(cfg, "MINI")                                 # a later sync must not undo the page edit
+        assert "typed in obsidian" in note_file.read_text() and "third" in note_file.read_text()
+        for bad, code in (({"id": para["id"], "body": "x"}, 400), ({"id": "nope", "body": "x"}, 400), ({"id": 1}, 400)):
+            try:
+                post(bad); raise AssertionError("expected an error")
+            except urllib.error.HTTPError as e:
+                assert e.code == code
+        try:
+            post({"id": sec["id"], "body": "evil"}, {"Origin": "https://evil.example"}); raise AssertionError("expected 403")
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+        conn = connect(cfg.db_path("MINI"))
+        assert conn.execute("SELECT count(*) FROM events WHERE surface='web'").fetchone()[0] == 3
+        conn.close()
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_read_only_server_refuses_notes(tmp_path, synced, paper):
+    import urllib.error
+    db = tmp_path / "copy.sqlite"
+    synced.execute("VACUUM INTO ?", (str(db),))
+    server = make_server(db, paper, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        assert json.loads(urllib.request.urlopen(base + "/api/graph").read())["editable"] is False
+        req = urllib.request.Request(base + "/api/note", data=b"{}", headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req); raise AssertionError("expected 404")
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+    finally:
+        server.shutdown(); server.server_close()
