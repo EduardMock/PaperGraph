@@ -1,0 +1,27 @@
+# PaperGraph configuration. Copy to config.toml (git-ignored) and edit.
+#   cp config.example.toml config.toml
+# `papergraph` reads ./config.toml, or the file named by --config or $PAPERGRAPH_CONFIG.
+
+state_dir = "state"                      # mirrors, databases, caches; relative to this file
+vaults_root = "/path/to/obsidian"        # one vault per paper is created here: <vaults_root>/PaperGraph-<key>
+
+# Optional, all read-only. Leave them out if you do not use Zotero.
+# zotero_dir = "/home/you/Zotero"                      # holds zotero.sqlite and better-bibtex.sqlite
+# zotero_attachments = "/path/to/linked/attachments"   # Zotero's "Linked Attachment Base Directory"
+# zotpilot_chroma = "/home/you/.local/share/zotpilot/chroma"   # ZotPilot index, for passage search
+
+[[paper]]
+key = "MyPaper"                          # short name: used on the command line and in the vault's name
+overleaf_id = "0123456789abcdef01234567" # names the mirror folder; for Overleaf, the project id from its URL
+source_clone = "/path/to/a/local/clone"  # a git clone of the paper; only its remote URL is read
+branch = "main"                          # Overleaf uses "main" or "master"
+main = "main.tex"
+si = "SI.tex"                            # optional: the supporting information file
+# abstract_macro = "normalsize"          # only if the abstract is the argument of a macro instead of \begin{abstract}
+default_mode = "observe"                 # observe: the paper is never written to
+
+[paper.word_targets]                     # optional: words allowed per section, by section slug
+# introduction = 900
+# sec-results = 2500
+
+[paper.section_modes]                    # optional, for later phases

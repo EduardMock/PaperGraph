@@ -8,17 +8,19 @@ from dataclasses import dataclass, replace
 from typing import Sequence
 
 from papergraph.sentences import DISPLAY_ENVS
+from papergraph.texlex import CITE_NAME, VERBATIM_ENVS
 from papergraph.store import slugify
 from papergraph.texitems import extract_refs
 from papergraph.texlex import brace_errors, line_of
-from papergraph.texparse import ParsedDoc
+from papergraph.texparse import ParsedDoc, block_section, section_parent, with_parts
 from papergraph.textnorm import count_words, text_macros, to_plain
 
 OVERSIZE = 3000
+UNTITLED = "(untitled)"   # as vault.render.UNTITLED; lint must not import the vault
 MIN_KEY_LEN = 6
 
 _CITE_CMD = re.compile(
-    r"\\cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{[^{}]*\}"
+    r"\\" + CITE_NAME + r"\*?\s*(?:\[[^\]]*\]\s*){0,2}\{[^{}]*\}"
     r"|\\(?:url|path|nolinkurl)\s*\{[^{}]*\}"
     r"|\\href\s*\{[^{}]*\}"
 )
@@ -27,12 +29,16 @@ _REPEAT = re.compile(r"\b(\w{3,})\s+\1\b", re.IGNORECASE)
 _BRACED = r"\{(?:[^{}]|\{[^{}]*\})*\}"
 _TRAIL_TODO = re.compile(r"\\(?:todo|TODO|footnote)\s*(?:\[[^\]]*\])?\s*" + _BRACED + r"\s*$")
 _LIST_ENVS = ("itemize", "enumerate", "description")
+_BREAK_ENVS = "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS) + list(_LIST_ENVS) + list(VERBATIM_ENVS))
 _TRAIL_DISPLAY = re.compile(
-    r"\\begin\s*\{(" + "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS) + list(_LIST_ENVS))
-    + r")\}.*\\end\s*\{\1\}\s*$"
+    r"\\begin\s*\{(" + _BREAK_ENVS + r")\}.*\\end\s*\{\1\}\s*$"
     r"|\\\[.*\\\]\s*$|\$\$.*\$\$\s*$",
     re.S,
 )
+_NEXT_DISPLAY = re.compile(r"\s*(?:\\begin\s*\{(?:" + _BREAK_ENVS + r")\}|\\\[|\$\$)")
+_TRAIL_ENV_MARK = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}\s*$")
+_TRAIL_INCLUDE = re.compile(r"\\(?:input|include|subfile)\s*\{[^{}]*\}\s*$|\\(?:sub)?import\*?\s*\{[^{}]*\}\s*\{[^{}]*\}\s*$")
+_SIGN_OFF_WORDS = 6
 _ENDS = ".?!:"
 
 
@@ -53,6 +59,9 @@ BLOCK_KEY = "block@"
 SECTION_KEY = "section@"
 
 
+# Labels that packages define, not the author: lastpage (LastPage), totpages (TotPages).
+_PACKAGE_LABELS = frozenset({"LastPage", "TotPages", "VeryLastPage"})
+
 def fingerprint(f: Finding) -> str:
     return hashlib.sha256(f"{f.rule}|{f.file}|{f.key}".encode("utf-8")).hexdigest()[:12]
 
@@ -62,12 +71,13 @@ def _blank_cites(text: str) -> str:
 
 
 def _truncated(text: str) -> bool:
-    """Prose that just stops; a trailing display or list environment ends a paragraph legitimately."""
+    """Prose that just stops; a trailing display, list or verbatim environment or an include command
+    ends a paragraph legitimately."""
     text = text.rstrip()
     while True:
-        if _TRAIL_DISPLAY.search(text):
+        if _TRAIL_DISPLAY.search(text) or _TRAIL_INCLUDE.search(text):   # an included file continues it
             return False
-        new = _TRAIL_TODO.sub("", text).rstrip()
+        new = _TRAIL_ENV_MARK.sub("", _TRAIL_TODO.sub("", text)).rstrip()
         if new == text:
             break
         text = new
@@ -92,8 +102,35 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
     long_keys = sorted(k for k in bib_keys or () if len(k) >= MIN_KEY_LEN)
     ref_targets = {r.target for d in docs for r in extract_refs(d) if r.kind == "ref"}
     label_files: dict[str, int] = {}
+    docs = with_parts(docs)
+    # Structure across files: a section of an included file can be the child of a section elsewhere.
+    has_para: set[tuple[int, int]] = set()
+    kids: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    own_words: dict[tuple[int, int], int] = {}
+    macros: dict[str, str] = {}
+    for d in docs:
+        for k, v in text_macros(d.lex.source).items():
+            macros.setdefault(k, v)
+    for di, d in enumerate(docs):
+        for b in d.blocks:
+            sec = block_section(docs, di, b.section)
+            if sec is not None and b.kind == "paragraph":
+                has_para.add(sec)
+            if sec is not None and word_targets and b.kind in ("paragraph", "abstract"):
+                own_words[sec] = own_words.get(sec, 0) + count_words(d.lex.masked[b.span.start:b.span.end], macros)
+        for si in range(len(d.sections)):
+            parent = section_parent(docs, di, si)
+            if parent is not None:
+                kids.setdefault(parent, []).append((di, si))
+
+    def total_words(ref: tuple[int, int]) -> int:
+        return own_words.get(ref, 0) + sum(total_words(k) for k in kids.get(ref, []))
 
     for di, doc in enumerate(docs):
+        for inc in doc.includes:
+            if not inc.found:
+                add("input-missing", "warn", doc, inc.line, f"Included file {inc.target} not found",
+                    f"{inc.command}|{inc.target}")
         lx = doc.lex
         m = lx.masked
         for b in doc.blocks:
@@ -110,12 +147,14 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
                     idx, k = min(hits)
                     add("cite-key-outside-cite", "error", doc, line_of(lx, b.span.start + idx),
                         f"Citation key {k} appears outside a cite command", f"{bkey}|{k}")
-                if _truncated(text):
+                followed = _NEXT_DISPLAY.match(m, b.span.end, doc.body.end)   # "as follows" + a display
+                sign_off = "\\hfill" in text and count_words(text) < _SIGN_OFF_WORDS
+                if _truncated(text) and not followed and not sign_off:
                     add("para-truncated", "warn", doc, b.line_end, "Paragraph looks truncated", bkey)
                 if len(text) > OVERSIZE:
                     add("para-oversize", "warn", doc, b.line_end,
                         f"Paragraph longer than {OVERSIZE} characters", bkey)
-            pm = _REPEAT.search(to_plain(text))
+            pm = _REPEAT.search(to_plain(_CITE_CMD.sub(" [cite] ", text)))   # "\\cite{a} and \\cite{b} and"
             if pm:
                 word = pm.group(1).lower()
                 raw = re.search(r"\b" + re.escape(word) + r"\s+" + re.escape(word) + r"\b", text, re.IGNORECASE)
@@ -127,7 +166,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
         for r in extract_refs(doc):
             if r.kind == "cite" and bib_keys is not None and r.target not in bib_keys:
                 add("cite-unknown-key", "error", doc, r.line, f"Unknown citation key {r.target}", r.target)
-            elif r.kind == "ref" and r.target not in all_labels:
+            elif r.kind == "ref" and r.target not in all_labels and r.target not in _PACKAGE_LABELS:
                 add("ref-unknown-label", "error", doc, r.line, f"Unknown label {r.target}", r.target)
 
         for lm in _LABEL.finditer(m, doc.body.start, doc.body.end):
@@ -139,33 +178,24 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
         def skey(s) -> str:
             return f"{SECTION_KEY}{doc.file}:{s.span.start}"
 
+        labelled = any(s.label for s in doc.sections)   # a paper that labels no section is not asked to
         for si, s in enumerate(doc.sections):
             if s.starred:
                 continue
-            if s.label is None:
-                add("section-unlabelled", "info", doc, s.line, f"Section '{s.title}' has no label", skey(s))
-            has_para = any(b.kind == "paragraph" and b.section == si for b in doc.blocks)
-            has_sub = any(o.parent == si for o in doc.sections)
-            if not has_para and not has_sub:
-                add("section-empty", "warn", doc, s.line, f"Section '{s.title}' is empty", skey(s))
+            if s.label is None and labelled and s.level <= 3:
+                add("section-unlabelled", "info", doc, s.line, f"Section '{s.title or UNTITLED}' has no label", skey(s))
+            if (di, si) not in has_para and (di, si) not in kids:
+                add("section-empty", "warn", doc, s.line, f"Section '{s.title or UNTITLED}' is empty", skey(s))
 
         if word_targets:
-            own = [0] * len(doc.sections)
-            for b in doc.blocks:
-                if b.section is not None and b.kind in ("paragraph", "abstract"):
-                    own[b.section] += count_words(m[b.span.start:b.span.end], text_macros(doc.lex.source))
-            total = own[:]  # subtree totals: parents come before their subsections
-            for si in reversed(range(len(doc.sections))):
-                parent = doc.sections[si].parent
-                if parent is not None:
-                    total[parent] += total[si]
             for si, s in enumerate(doc.sections):
                 target = word_targets.get(slugify(s.label, s.title))
-                if target is not None and total[si] > target:
-                    add("word-budget", "info", doc, s.line, f"Section has {total[si]} words, target {target}",
+                total = total_words((di, si)) if target is not None else 0
+                if target is not None and total > target:
+                    add("word-budget", "info", doc, s.line, f"Section has {total} words, target {target}",
                         skey(s))
 
-        if di == 0:
+        if doc.part == "main":
             for fl in doc.floats:
                 if fl.label and fl.label not in ref_targets:
                     add("float-unreferenced", "warn", doc, fl.line, f"{fl.kind} {fl.label} is never referenced",

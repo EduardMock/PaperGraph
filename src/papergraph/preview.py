@@ -10,9 +10,18 @@ from pathlib import Path, PurePosixPath
 
 from papergraph.textnorm import to_plain
 
-_EXTS = (".png", ".jpg", ".jpeg", ".svg", ".pdf")
-_CTYPE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml",
-          ".pdf": "application/pdf"}
+_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".eps", ".ps")
+_CTYPE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+          ".svg": "image/svg+xml", ".pdf": "application/pdf", ".eps": "application/postscript",
+          ".ps": "application/postscript"}
+# Vector formats a browser cannot show: tool, its command line (input, output stem) and the PNG it writes.
+# An EPS need not end its page, so gs is given a closing showpage; the first page is the figure.
+_GS = ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r130"]
+_RASTERISE = {
+    ".pdf": ("pdftocairo", lambda src, out: ["pdftocairo", "-png", "-singlefile", "-r", "130", src, out], "out.png"),
+    ".eps": ("gs", lambda src, out: [*_GS, "-dEPSCrop", f"-sOutputFile={out}%d.png", src, "-c", "showpage"], "out1.png"),
+    ".ps": ("gs", lambda src, out: [*_GS, f"-sOutputFile={out}%d.png", src, "-c", "showpage"], "out1.png"),
+}
 _TABULAR = re.compile(r"\\begin\{(tabular[x*]?|longtable)\}(.*?)\\end\{\1\}", re.S)
 _RULES = re.compile(r"\\(?:hline|toprule|midrule|bottomrule|endhead|endfirsthead|endfoot|endlastfoot)\b"
                     r"|\\(?:cmidrule|cline)(?:\([^)]*\))?\{[^{}]*\}")
@@ -39,22 +48,23 @@ def resolve_graphic(name: str, tree: list[str]) -> str | None:
 
 
 def image(data: bytes, path: str, cache_dir: Path | None) -> tuple[bytes, str]:
-    """Browser-ready bytes and content type. PDFs become a PNG of their first page when
-    pdftocairo is installed (cached by content hash); otherwise the PDF itself is returned."""
+    """Browser-ready bytes and content type. PDFs (with pdftocairo) and EPS/PS files (with
+    ghostscript) become a PNG of their first page, cached by content hash; without the tool the
+    file itself is returned."""
     ext = PurePosixPath(path).suffix.lower()
-    if ext != ".pdf" or shutil.which("pdftocairo") is None:
+    tool = _RASTERISE.get(ext)
+    if tool is None or shutil.which(tool[0]) is None:
         return data, _CTYPE.get(ext, "application/octet-stream")
     cached = cache_dir / (hashlib.sha256(data).hexdigest()[:32] + ".png") if cache_dir else None
     if cached is not None and cached.is_file():
         return cached.read_bytes(), "image/png"
     with tempfile.TemporaryDirectory() as tmp:
-        src = Path(tmp) / "in.pdf"
+        src = Path(tmp) / ("in" + ext)
         src.write_bytes(data)
-        r = subprocess.run(["pdftocairo", "-png", "-singlefile", "-r", "130", str(src), str(Path(tmp) / "out")],
-                           capture_output=True)
-        out = Path(tmp) / "out.png"
+        r = subprocess.run(tool[1](str(src), str(Path(tmp) / "out")), capture_output=True)
+        out = Path(tmp) / tool[2]
         if r.returncode != 0 or not out.is_file():
-            return data, "application/pdf"
+            return data, _CTYPE[ext]
         png = out.read_bytes()
     if cached is not None:
         cached.parent.mkdir(parents=True, exist_ok=True)

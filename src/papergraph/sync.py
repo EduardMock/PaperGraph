@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import sqlite3
 import sys
@@ -14,16 +15,16 @@ from papergraph.config import Config, PaperConfig
 from papergraph.db import connect
 from papergraph.gitmirror import Mirror
 from papergraph.lint import bind_units, lint_docs, record_findings
-from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats, refresh_text
-from papergraph.textnorm import TEXT_VERSION
-from papergraph.texitems import parse_bib_keys
-from papergraph.texparse import parse_tex
+from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats
+from papergraph.textnorm import TEXT_VERSION, to_plain
+from papergraph.texitems import bib_files, bib_items, parse_bib_keys
+from papergraph.texparse import parse_project
 from papergraph.vault.render import NOTE_KINDS, render_vault
 from papergraph.vaultview import save_own_note
 from papergraph.vault.writer import WriteReport, apply_user_edits, commit_vault, ensure_obsidian_config, write_vault
 
-BIB_FILE = "references.bib"
 LINTED_KEY = "linted_snapshot"
+BIB_KEY = "bibliography"   # meta: the bib files and inline bibitems of the current snapshot
 
 
 @dataclass(frozen=True)
@@ -58,36 +59,50 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
     Returns stats when a new snapshot was stored.
     """
     commit = mirror.log(paper.branch, limit=1)[0]
-    docs = [parse_tex(mirror.read(commit.sha, paper.main), paper.main, abstract_macro=paper.abstract_macro)]
-    if paper.si:
-        try:
-            docs.append(parse_tex(mirror.read(commit.sha, paper.si), paper.si, abstract_macro=paper.abstract_macro))
-        except FileNotFoundError:
-            pass
-    try:
-        bib_keys = frozenset(parse_bib_keys(mirror.read(commit.sha, BIB_FILE)))
-    except FileNotFoundError:
-        bib_keys = None  # no bibliography: cite keys cannot be checked
+    tree = set(mirror.ls(commit.sha))
+    docs = parse_project(lambda f: mirror.read(commit.sha, f), tree, paper.main, paper.si,
+                         abstract_macro=paper.abstract_macro)
+    bib_keys, bib = _bibliography(docs, tree, lambda f: mirror.read(commit.sha, f))
     targets = {r["slug"]: r["word_target"] for r in conn.execute(
         "SELECT u.slug, ss.word_target FROM section_settings ss JOIN units u ON u.id = ss.section_id "
         "WHERE u.kind='section' AND u.retired_snapshot IS NULL AND ss.word_target IS NOT NULL")}
     targets.update(paper.word_targets)
     findings = lint_docs(docs, bib_keys, targets)
-    applied = store and execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys or frozenset()), who, "system").status == "applied"
+    reparse = not store and _text_stale(conn)   # same commit, newer parser or text rules: re-parse it in place
+    applied = (store or reparse) and execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys or frozenset(), reparse),
+                                             who, "system").status == "applied"
     snapshot_id = current_snapshot(conn)["id"]
     conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (BIB_KEY, json.dumps(bib)))
+    conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (LINTED_KEY, str(snapshot_id)))
-    if not applied and _text_stale(conn):   # same paper, newer text rules: refresh the derived plain text
-        refresh_text(conn, docs)
     conn.execute("INSERT INTO meta(key, value) VALUES('text_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (TEXT_VERSION,))
     record_findings(conn, snapshot_id, bind_units(conn, findings))  # commits the meta rows with the findings
     return last_stats(conn) if applied else None
 
 
+def _bibliography(docs, tree, read) -> tuple[frozenset[str] | None, dict]:
+    """Cite keys of the .bib files and inline \\bibitem entries, and the meta record the viewer reads
+    ({"files": [...], "items": {key: plain text}}). Keys are None when there is no bibliography at all."""
+    files, keys = [], set()
+    for f in bib_files(docs, tree):
+        try:
+            keys |= parse_bib_keys(read(f))
+            files.append(f)
+        except FileNotFoundError:
+            pass
+    items: dict[str, str] = {}
+    for d in docs:
+        for k, tex in bib_items(d).items():
+            items.setdefault(k, " ".join(to_plain(tex).split()))
+    keys |= set(items)
+    return (frozenset(keys) if files or items else None), {"files": files, "items": items}
+
+
 def _text_stale(conn: sqlite3.Connection) -> bool:
     row = conn.execute("SELECT value FROM meta WHERE key='text_version'").fetchone()
-    return row is None or row[0] != TEXT_VERSION
+    return row is not None and row[0] != TEXT_VERSION   # no row yet: the first sync records it
 
 
 def _linted(conn: sqlite3.Connection, snap: sqlite3.Row) -> bool:

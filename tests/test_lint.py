@@ -91,3 +91,55 @@ def test_negative_damage_rules(para):
 def test_glued_key_in_two_paragraphs_gives_two_findings():
     d = parse_tex("\\section{A}\\label{a}\nWe saw simulkim2020}. Done.\n\nAnd again simulkim2020}. Done.\n", "m.tex")
     assert sum(f.rule == "cite-key-outside-cite" for f in _lint([d], BIB)) == 2
+
+
+def test_multi_file_lint():
+    from test_texparse import _project
+    docs = _project()
+    found = {(f.rule, f.file, f.line) for f in lint_docs(docs, BIB)}
+    assert ("input-missing", "main.tex", 12) in found
+    assert not [f for f in found if f[0] in ("ref-unknown-label", "section-empty")]   # labels and sections span files
+
+
+def _w(body): return "\\begin{document}\n" + body + "\\end{document}\n"
+
+
+def test_section_unlabelled_only_when_the_file_labels_sections():
+    none = parse_tex(_w("\\section{A}\nText.\n\\section{B}\nMore.\n"), "a.tex")
+    some = parse_tex(_w("\\section{A}\\label{a}\nText \\ref{a}.\n\\section{B}\nMore.\n\\paragraph{Run}\nIn.\n"), "b.tex")
+    assert not [f for f in lint_docs([none], BIB) if f.rule == "section-unlabelled"]
+    assert [f.message for f in lint_docs([some], BIB) if f.rule == "section-unlabelled"] == ["Section 'B' has no label"]
+
+
+def test_para_truncated_false_alarms():
+    d = parse_tex(_w("\\section{A}\\label{a}\nWe list them as follows\n\n\\begin{itemize}\\item one.\\end{itemize}\n\n"
+                     "The code reads\n\\begin{verbatim}\nx = 1\n\\end{verbatim}\n\n"
+                     "The listing is\n\n\\begin{lstlisting}\ny\n\\end{lstlisting}\n\n"
+                     "\\hfill mds\n\n\\hfill August 26, 2015\n\n"
+                     "This part comes from a file\n\\input{part}\n\n"
+                     "This one really stops in the middle of\n"), "a.tex")
+    got = [f.line for f in lint_docs([d], BIB) if f.rule == "para-truncated"]
+    assert got == [25]
+
+
+def test_cite_keys_lose_stars_and_notes():
+    from papergraph.texitems import extract_refs
+    d = parse_tex(_w("Text \\cite{[See the note in ]feyn54,*Arduengo1992, *[x]epr} and \\citep[e.g.][p.~3]{kim2020}.\n"),
+                  "a.tex")
+    assert [r.target for r in extract_refs(d) if r.kind == "cite"] == ["feyn54", "Arduengo1992", "epr", "kim2020"]
+
+
+def test_cite_variants_env_ends_and_repeats_around_cites():
+    from papergraph.texitems import extract_refs
+    d = parse_tex(_w("\\section{A}\nSee Ref.~\\onlinecite{kim2020} and \\parencite{fisher1936} and \\Textcite{unused2001}.\n\n"
+                     "Cases \\cite{kim2020} and \\cite{fisher1936}\nand more cases here.\n\n"
+                     "\\begin{acks}\nThanks to all.\n\\end{acks}\n"), "a.tex")
+    assert [r.target for r in extract_refs(d) if r.kind == "cite"] == ["kim2020", "fisher1936", "unused2001",
+                                                                        "kim2020", "fisher1936"]
+    rules = {f.rule for f in lint_docs([d], BIB)}
+    assert not rules & {"cite-key-outside-cite", "word-repeated", "para-truncated"}
+
+
+def test_package_labels_are_known():
+    d = parse_tex("\\section{A}\\label{a}\nPage 1 of \\pageref{LastPage} here.\n", "m.tex")
+    assert not [f for f in lint_docs([d], BIB) if f.rule == "ref-unknown-label"]

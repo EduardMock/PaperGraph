@@ -132,18 +132,53 @@ def test_edit_between_ingest_and_write_survives_sync(cfg, repos, mini_dir, monke
     assert r.write.skipped == [] and "groups related frames" in p.read_text() and p.read_text().endswith("saved during sync\n")
 
 
-def test_stored_text_is_refreshed_when_text_rules_change(cfg):
+def test_multi_file_paper_end_to_end(cfg, repos):
+    from papergraph.gitmirror import Mirror
+    from papergraph.invariants import check_invariants
+    from papergraph.serve import graph_data
+    commit_file(repos, "sections/intro.tex", "\\section{Intro}\nThe first file speaks. See Section~\\ref{sec:b}.\n")
+    commit_file(repos, "appendix/intro.tex", "\\section{Intro}\\label{sec:b}\nThe second file speaks.\n\n"
+                                             "\\input{appendix/more}\n")
+    commit_file(repos, "appendix/more.tex", "\\subsection{More}\nMore text here.\n")
+    commit_file(repos, "main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n"
+                                   "\\include{appendix/intro}\n\\input{gone}\n\\end{document}\n")
+    sync_paper(cfg, "MINI")
+    db = connect(cfg.db_path("MINI"))
+    secs = db.execute("SELECT title, file, parent_id FROM units WHERE kind='section' AND retired_snapshot IS NULL "
+                      "ORDER BY ord").fetchall()
+    assert [(r["title"], r["file"]) for r in secs] == [("Intro", "sections/intro.tex"), ("Intro", "appendix/intro.tex"),
+                                                       ("More", "appendix/more.tex"), ("Extra figures", "SI.tex")]
+    vault = cfg.vault_path("MINI")
+    assert (vault / "sections/sections-intro-intro.md").is_file() and (vault / "sections/appendix-intro-sec-b.md").is_file()
+    assert (vault / "sections/appendix-more-more.md").is_file()
+    assert db.execute("SELECT resolved FROM refs WHERE target='sec:b'").fetchone()[0] == 1
+    assert db.execute("SELECT count(*) FROM findings WHERE rule='input-missing' AND status='open'").fetchone()[0] == 1
+    paper = cfg.papers["MINI"]
+    assert check_invariants(db, vault, Mirror(cfg.mirror_path("MINI")), paper, cfg.state_dir) == []
+    g = graph_data(db, paper)
+    assert {n["file"] for n in g["nodes"] if n["main"]} == {"sections/intro.tex", "appendix/intro.tex", "appendix/more.tex"}
+    # an edit in an included file reaches the paragraph
+    commit_file(repos, "appendix/more.tex", "\\subsection{More}\nMore text here, now edited.\n")
+    assert sync_paper(cfg, "MINI").changed
+    assert db.execute("SELECT count(*) FROM units WHERE kind='paragraph' AND retired_snapshot IS NULL "
+                      "AND text_plain LIKE '%now edited%'").fetchone()[0] == 1
+
+
+def test_newer_parser_reparses_the_same_commit(cfg):
+    """When the parser or text rules change, the stored commit is parsed again in place: ids stay,
+    hashes and offsets follow the new parser, and check stays clean."""
     from papergraph.db import connect
+    from papergraph.cli import main
     sync_paper(cfg, "MINI")
     conn = connect(cfg.db_path("MINI"))
-    conn.execute("UPDATE units SET text_plain='stale' WHERE kind='paragraph'")
-    conn.execute("UPDATE sentences SET text_plain='stale'")
+    ids = sorted(r[0] for r in conn.execute("SELECT id FROM sentences WHERE retired_snapshot IS NULL"))
+    conn.execute("UPDATE sentences SET text_hash='stale'")          # hashes from an older parser
     conn.execute("UPDATE meta SET value='0' WHERE key='text_version'")
     conn.commit()
-    ids = [r[0] for r in conn.execute("SELECT id FROM sentences ORDER BY id")]
     r = sync_paper(cfg, "MINI")
-    assert not r.changed
-    assert conn.execute("SELECT count(*) FROM units WHERE text_plain='stale'").fetchone()[0] == 0
-    assert conn.execute("SELECT count(*) FROM sentences WHERE text_plain='stale'").fetchone()[0] == 0
-    assert [r[0] for r in conn.execute("SELECT id FROM sentences ORDER BY id")] == ids
+    assert r.changed and conn.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+    assert sorted(r[0] for r in conn.execute("SELECT id FROM sentences WHERE retired_snapshot IS NULL")) == ids
+    assert conn.execute("SELECT count(*) FROM sentences WHERE text_hash='stale'").fetchone()[0] == 0
     conn.close()
+    assert main(["--config", str(cfg.root / "config.toml"), "check", "MINI"]) == 0
+    assert not sync_paper(cfg, "MINI").changed

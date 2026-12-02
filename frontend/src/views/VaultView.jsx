@@ -58,7 +58,8 @@ export default function VaultView() {
   const { G, vault, route, go, version, q, act, loadVault, obsidian, setObsidian } = useApp();
   const remote = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);   // the browser is not on the server
   const sshHost = `${G.server_user ? G.server_user + "@" : ""}${location.hostname}`;
-  const mountCmd = `mkdir -p ~/obsidian && sshfs ${sshHost}:${(G.vault_path || "").replace(/\/[^/]+\/?$/, "")} ~/obsidian -o reconnect,ServerAliveInterval=15`;
+  const vaultsRoot = (G.vault_path || "").replace(/\/[^/]+\/?$/, "");
+  const mountCmd = `mkdir -p ~/obsidian && sshfs ${sshHost}:${vaultsRoot} ~/obsidian -o reconnect,ServerAliveInterval=15`;
   const [note, setNote] = useState(null);
   const [missing, setMissing] = useState(false);
   const [draft, setDraft] = useState(null);           // {path, content, base} while editing one of the user's notes
@@ -125,7 +126,7 @@ export default function VaultView() {
               <>
                 <p><b>On this device:</b> the folder is not here. Mount the server's Obsidian folder, then open <code className="inline">~/obsidian/{G.vault}</code> as a vault:</p>
                 <code>{mountCmd}</code>
-                <p>To mount it at every login, run <code className="inline">scripts/mount-vaults.sh {sshHost} --auto</code> from the PaperGraph repository on this device.</p>
+                <p>To mount it at every login, run <code className="inline">scripts/mount-vaults.sh {sshHost}:{vaultsRoot} --auto</code> from the PaperGraph repository on this device.</p>
               </>
             )}
             <div className="actions">

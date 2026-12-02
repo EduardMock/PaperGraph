@@ -2,20 +2,20 @@
 # Mount the server's Obsidian folder on THIS machine, so Obsidian here can open the paper vaults.
 # Run it on the machine where Obsidian runs, not on the server.
 #
-#   mount-vaults.sh USER@HOST            mount now
-#   mount-vaults.sh USER@HOST --auto     also mount at every login (systemd user service)
-#   mount-vaults.sh --off                unmount and remove the login service
+#   mount-vaults.sh USER@HOST:/path/to/vaults            mount now
+#   mount-vaults.sh USER@HOST:/path/to/vaults --auto     also mount at every login (systemd user service)
+#   mount-vaults.sh --off                                unmount and remove the login service
 #
-# HOST is the name you ssh to (a Tailscale name works from anywhere). The folder is mounted at
-# ~/obsidian; set OBSIDIAN_MOUNT to use another place. Needs sshfs (Debian/Ubuntu: sudo apt install sshfs).
+# HOST is the name you ssh to (a Tailscale name works from anywhere); the path is `vaults_root` from the
+# server's config.toml. The folder is mounted at ~/obsidian; set OBSIDIAN_MOUNT to use another place.
+# Needs sshfs (Debian/Ubuntu: sudo apt install sshfs).
 set -euo pipefail
-REMOTE="${OBSIDIAN_REMOTE:-/path/to/obsidian}"
 LOCAL="${OBSIDIAN_MOUNT:-$HOME/obsidian}"
 UNIT="$HOME/.config/systemd/user/obsidian-mount.service"
 OPTS="reconnect,ServerAliveInterval=15,ServerAliveCountMax=3"
-HOST="" AUTO=0 OFF=0
+TARGET="" AUTO=0 OFF=0
 for a in "$@"; do
-  case "$a" in --auto) AUTO=1 ;; --off) OFF=1 ;; -h|--help) sed -n '2,11p' "$0" 2>/dev/null; exit 0 ;; *) HOST="$a" ;; esac
+  case "$a" in --auto) AUTO=1 ;; --off) OFF=1 ;; -h|--help) sed -n '2,12p' "$0" 2>/dev/null; exit 0 ;; *) TARGET="$a" ;; esac
 done
 unmount() { fusermount3 -u "$LOCAL" 2>/dev/null || fusermount -u "$LOCAL" 2>/dev/null || true; }
 
@@ -24,7 +24,8 @@ if [ "$OFF" = 1 ]; then
   rm -f "$UNIT"; unmount
   echo "unmounted $LOCAL"; exit 0
 fi
-[ -n "$HOST" ] || { echo "usage: $0 USER@HOST [--auto]" >&2; exit 2; }
+case "$TARGET" in *:/*) ;; *) echo "usage: $0 USER@HOST:/path/to/vaults [--auto]" >&2; exit 2 ;; esac
+HOST="${TARGET%%:*}" REMOTE="${TARGET#*:}"
 command -v sshfs >/dev/null || { echo "sshfs is not installed (Debian/Ubuntu: sudo apt install sshfs)" >&2; exit 1; }
 mkdir -p "$LOCAL"
 

@@ -1,7 +1,12 @@
-"""Comment-aware lexing helpers for LaTeX source. Offsets are character offsets, end exclusive."""
+"""Comment-aware lexing helpers for LaTeX source. Offsets are character offsets, end exclusive.
+
+The masked text has the same length as the source, with comments and verbatim material (\\verb
+arguments, the bodies of verbatim-like environments) blanked, so no structure is read from them.
+"""
 from __future__ import annotations
 
 import bisect
+import re
 from dataclasses import dataclass
 
 
@@ -27,6 +32,20 @@ class LexResult:
     line_starts: list[int]
 
 
+# Citation command names: \cite and its natbib/biblatex/revtex variants (\citep, \citeauthor, \parencite,
+# \textcite, \autocite, \footcite, \onlinecite, ...).
+CITE_NAME = r"(?:[Oo]nline|[Pp]aren|[Tt]ext|[Aa]uto|[Ff]oot|[Ss]mart|[Ss]uper)?[Cc]ite[a-zA-Z]*"
+
+VERBATIM_ENVS = ("verbatim", "verbatim*", "Verbatim", "Verbatim*", "BVerbatim", "LVerbatim", "lstlisting",
+                 "minted", "comment")
+_VERB = re.compile(r"\\verb\*?([^A-Za-z*\s])")
+_VERB_ENV = re.compile(r"\\begin\s*\{(" + "|".join(re.escape(e) for e in VERBATIM_ENVS) + r")\}")
+
+
+def _blank(text: str) -> str:
+    return "".join(c if c == "\n" else " " for c in text)
+
+
 def lex(source: str) -> LexResult:
     line_starts = [0]
     comments: list[Comment] = []
@@ -37,6 +56,26 @@ def lex(source: str) -> LexResult:
     while i < n:
         c = source[i]
         if c == "\\":
+            vm = _VERB.match(source, i)
+            if vm:   # \verb|...|: blank the whole command, on one line
+                end = source.find(vm.group(1), vm.end())
+                eol = source.find("\n", vm.end())
+                if end >= 0 and (eol < 0 or end < eol):
+                    masked.append(" " * (end + 1 - i))
+                    i = end + 1
+                    continue
+            em = _VERB_ENV.match(source, i)
+            if em:   # a verbatim environment: keep \begin{..}, blank the body up to \end{..}
+                close = re.compile(r"\\end\s*\{" + re.escape(em.group(1)) + r"\}").search(source, em.end())
+                stop = close.start() if close else n
+                masked.append(em.group(0))
+                masked.append(_blank(source[em.end():stop]))
+                for j in range(em.end(), stop):
+                    if source[j] == "\n":
+                        line += 1
+                        line_starts.append(j + 1)
+                i = stop
+                continue
             # a backslash escapes the next character (but never a newline's line count)
             masked.append(c)
             if i + 1 < n:

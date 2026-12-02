@@ -229,3 +229,41 @@ def test_stored_plain_text_is_not_converted_twice(conn):
     paper = PaperConfig("X", "x", "main", "main.tex", None, Path("/nonexistent"), None, "observe", {}, {})
     para = current_units(conn, "paragraph")[0]
     assert unit_data(conn, paper, para["id"])["text"] == "It puts 94% of them right. The rest is noise."
+
+
+def test_references_from_named_bib_files_and_bibitems(cfg, repos, mini_dir):
+    from papergraph.db import connect
+    from papergraph.gitmirror import Mirror
+    from papergraph.serve import references_data
+    from papergraph.sync import sync_paper
+    from gitutil import commit_file, git
+    bib = (mini_dir / "references.bib").read_text()
+    commit_file(repos, "lit/one.bib", bib)
+    commit_file(repos, "two.bib", "@misc{extra2020, title = {Extra}}\n")
+    git(repos.source, "rm", "-q", "references.bib"); git(repos.source, "commit", "-qm", "move bib")
+    text = (mini_dir / "main.tex").read_text().replace(
+        "\\end{document}", "See \\cite{extra2020,inline99}.\n\\bibliography{lit/one, two}\n"
+        "\\begin{thebibliography}{9}\n\\bibitem[Ng(1999)]{inline99} A. Ng, \\emph{Inline}, 1999.\n"
+        "\\end{thebibliography}\n\\end{document}")
+    commit_file(repos, "main.tex", text)
+    sync_paper(cfg, "MINI")
+    conn = connect(cfg.db_path("MINI"))
+    assert conn.execute("SELECT count(*) FROM refs WHERE kind='cite' AND resolved=0").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM findings WHERE rule='cite-unknown-key' AND status='open'").fetchone()[0] == 0
+    refs = references_data(conn, cfg.papers["MINI"], Mirror(cfg.mirror_path("MINI")), None)["refs"]
+    conn.close()
+    assert refs["fisher1936"]["in_bib"] and refs["extra2020"]["title"] == "Extra"
+    assert refs["inline99"]["in_bib"] and "Inline" in refs["inline99"]["title"]
+
+
+def test_eps_and_more_graphics(tmp_path):
+    import shutil
+    from papergraph.preview import image, resolve_graphic
+    tree = ["fig/a.eps", "fig/b.gif", "fig/c.webp", "fig/d.ps"]
+    assert [resolve_graphic(n, tree) for n in ("a", "b", "c", "fig/d")] == tree
+    eps = (b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 20 10\nnewpath 0 0 moveto 20 10 lineto stroke\n")   # no showpage, as in many EPS files
+    data, ctype = image(eps, "fig/a.eps", tmp_path)
+    if shutil.which("gs"):
+        assert ctype == "image/png" and data.startswith(b"\x89PNG") and list(tmp_path.glob("*.png"))
+    else:
+        assert ctype == "application/postscript"

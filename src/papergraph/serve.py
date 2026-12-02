@@ -28,11 +28,11 @@ from papergraph.store import current_snapshot
 from papergraph.texlex import lex
 from papergraph.textnorm import text_hash
 from papergraph.vaultview import OWN_DIR, list_vault, read_note
-from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _safe, _View
+from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _safe, _View, section_name
 
 _SI = re.compile(r"^(Figure|Table) S(\d+)$")
 _SHOWN = ("section", "abstract", "paragraph") + _FLOAT_KINDS
-DEFAULT_PORT = 8770 
+DEFAULT_PORT = 8770
 
 
 def _owner(units: list[sqlite3.Row], file: str | None, line: int | None) -> str | None:
@@ -89,14 +89,14 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None =
     caption_float = _caption_floats(v)   # captions carry the refs of their float
     si_floats: dict[tuple[str, int], str] = {}
     for kind in _FLOAT_KINDS:
-        sis = [f for f in floats if f["file"] != paper.main and f["kind"] == kind]
+        sis = [f for f in floats if not v.is_main(f["file"]) and f["kind"] == kind]
         for n, f in enumerate(sis, 1):
             si_floats[(kind, n)] = f["id"]
 
     nodes: dict[str, dict] = {}
     for u in shown:
         if u["kind"] == "section":
-            title = _plain(u["title"]) or "(untitled)"
+            title = section_name(u["title"])
         elif u["kind"] in _FLOAT_KINDS:
             title = v.float_name(u)
         elif u["kind"] == "abstract":
@@ -105,7 +105,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None =
             title = _first_words(u["text_plain"])
         parent = u["parent_id"]
         nodes[u["id"]] = {
-            "id": u["id"], "kind": u["kind"], "file": u["file"], "main": u["file"] == paper.main,
+            "id": u["id"], "kind": u["kind"], "file": u["file"], "main": v.is_main(u["file"]),
             "parent": parent if parent in ids else None, "level": u["level"], "label": u["label"],
             "title": title, "line": u["line_start"], "line_end": u["line_end"], "words": u["words"] or 0,
             "total_words": v.total_words(u["id"]) if u["kind"] == "section" else None,
@@ -208,16 +208,23 @@ def image_data(conn: sqlite3.Connection, uid: str, index: int, mirror: Mirror,
 
 def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror | None,
                     library: Library | None) -> dict:
-    """Every reference of the paper: entries of references.bib joined with where they are cited,
-    the Zotero item and whether its PDF text is indexed. Keyed by citation key."""
+    """Every reference of the paper: entries of its .bib files (the ones sync found) and inline
+    \\bibitem entries, joined with where they are cited, the Zotero item and whether its PDF text is
+    indexed. Keyed by citation key."""
     v = _View(conn, paper)
     snap = current_snapshot(conn)
+    row = conn.execute("SELECT value FROM meta WHERE key='bibliography'").fetchone()
+    meta = json.loads(row[0]) if row else {"files": ["references.bib"], "items": {}}
     bib: dict[str, dict[str, str]] = {}
     if mirror is not None and snap is not None:
-        try:
-            bib = parse_bib(mirror.read(snap["sha"], "references.bib"))
-        except (FileNotFoundError, RuntimeError):
-            pass
+        for f in meta.get("files", []):
+            try:
+                for k, e in parse_bib(mirror.read(snap["sha"], f)).items():
+                    bib.setdefault(k, e)
+            except (FileNotFoundError, RuntimeError):
+                pass
+    for k, text in (meta.get("items") or {}).items():
+        bib.setdefault(k, {"type": "bibitem", "title": text})
     caption_float, shown = _caption_floats(v), {u["id"] for u in v.live if u["kind"] in _SHOWN}
     texts = {r["id"]: r["text_plain"] for r in conn.execute(
         "SELECT id, text_plain FROM sentences WHERE retired_snapshot IS NULL")}
@@ -234,7 +241,7 @@ def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror
         uid = caption_float.get(uid, uid)
         if uid not in shown:
             continue
-        ctx = {"unit": uid, "section": top_section(uid), "main": v.by_id[uid]["file"] == paper.main,
+        ctx = {"unit": uid, "section": top_section(uid), "main": v.is_main(v.by_id[uid]["file"]),
                "sentence": _safe(texts.get(r["sentence_id"], ""))}
         if ctx not in contexts.setdefault(r["target"], []):
             contexts[r["target"]].append(ctx)

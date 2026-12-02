@@ -82,3 +82,103 @@ def test_abstract_environment_without_macro():
     assert len(ab) == 1 and len(ab[0].sentences) == 2 and ab[0].span.end < d.sections[0].span.start
     empty = parse_tex(src.replace("We sort seeds. It works.", "% to be written"), "m.tex")
     assert [len(b.sentences) for b in empty.blocks if b.kind == "abstract"] == [0]
+
+
+# ---------------------------------------------------------------- multi-file papers (\input, \include, \subfile)
+
+from papergraph.texparse import block_section, parse_project, section_parent  # noqa: E402
+
+PROJECT = {
+    "main.tex": "\\documentclass{article}\n\\input{macros}\n\\begin{document}\n\\begin{abstract}\nWe study rods.\n"
+                "\\end{abstract}\n\\input{sec/intro}\n\\section{Methods}\\label{sec:m}\nLead text.\n\n"
+                "\\include{sec/details.tex}\n\\subfile{missing/part}\n\\input{sec/intro}\n\\end{document}\n",
+    "macros.tex": "\\newcommand{\\tool}{RodSim}\n\\section{Not a body section}\n",
+    "sec/intro.tex": "\\section{Introduction}\\label{sec:i}\nRods are long. See Section~\\ref{sec:d}.\n\n"
+                     "\\input{sec/deep}\n",
+    "sec/deep.tex": "Text before any heading of deep.\n\n\\subsection{Deep}\nDeep text \\input{sec/intro}.\n",
+    "sec/details.tex": "Orphan text of details.\n\n\\subsection{Details}\\label{sec:d}\nDetail text.\n",
+}
+
+
+def _project(files=PROJECT, si=None):
+    def read(f):
+        if f not in files:
+            raise FileNotFoundError(f)
+        return files[f]
+    return parse_project(read, set(files), "main.tex", si)
+
+
+def test_project_follows_includes_in_reading_order():
+    docs = _project()
+    assert [d.file for d in docs] == ["main.tex", "sec/intro.tex", "sec/deep.tex", "sec/details.tex"]
+    assert all(d.part == "main" for d in docs)       # the preamble \input{macros} is not followed
+    inc = {(i.command, i.target, i.found) for i in docs[0].includes}
+    assert {("include", "sec/details.tex", True), ("subfile", "missing/part", False)} <= inc
+
+
+def test_project_structure_continues_across_files():
+    docs = _project()
+    main, intro, deep, details = docs
+    assert [s.title for s in main.sections] == ["Methods"]
+    # \section{Introduction} at the top of main is a root; the heading-less text of deep belongs to Introduction
+    assert section_parent(docs, 1, 0) is None
+    assert block_section(docs, 2, deep.blocks[0].section) == (1, 0)
+    assert section_parent(docs, 2, 0) == (1, 0)       # \subsection{Deep} nests under Introduction
+    assert section_parent(docs, 3, 0) == (0, 0)       # \subsection{Details} nests under Methods
+    assert block_section(docs, 3, details.blocks[0].section) == (0, 0)
+    assert [s.line for s in details.sections] == [3]  # lines and offsets stay per file
+    assert details.lex.source[details.sections[0].span.start:].startswith("\\subsection{Details}")
+
+
+def test_project_cycles_and_missing_si():
+    docs = _project(si="nosuch.tex")
+    assert len(docs) == 4                              # sec/intro.tex included three times, parsed once
+    files = dict(PROJECT, **{"si.tex": "\\begin{document}\n\\input{sec/si-part}\n\\end{document}\n",
+                             "sec/si-part.tex": "\\section{Extra}\nMore.\n"})
+    docs = _project(files, si="si.tex")
+    assert [(d.file, d.part) for d in docs][-2:] == [("si.tex", "si"), ("sec/si-part.tex", "si")]
+
+
+def test_verbatim_hides_structure():
+    d = parse_tex(_wrap("\\section{A}\nWrite \\verb|\\end{document}| at the end:\n\\begin{verbatim}\n"
+                        "\\section{Fake}\n\\label{fake}\n\\end{verbatim}\n\nLast \\verb+\\section{#1}+ words.\n"), "x.tex")
+    assert [s.title for s in d.sections] == ["A"] and "fake" not in d.labels
+    assert len(_paras(d)) == 2 and d.lex.source[_paras(d)[1].span.start:].startswith("Last")
+
+
+def test_lone_environment_markers_are_not_paragraphs():
+    d = parse_tex(_wrap("\\section{A}\nText.\n\n\\begin{acknowledgement}\n\nThanks.\n\n\\end{acknowledgement}\n"), "x.tex")
+    assert [d.lex.source[b.span.start:b.span.end] for b in _paras(d)] == ["Text.", "Thanks."]
+
+
+def test_bibliography_and_biographies_are_not_paragraphs():
+    d = parse_tex(_wrap("\\section{End}\nLast words.\n\n\\appendix\n\n\\begin{thebibliography}{00}\n\\bibitem{a}\n"
+                        "A. Author, Title, 1994.\n\n\\bibitem{b} B. Author.\n\\end{thebibliography}\n\n"
+                        "\\begin{IEEEbiography}{Jane Doe}\nBiography text here.\n\\end{IEEEbiography}\n\n"
+                        "\\begin{IEEEbiographynophoto}{John Doe}\nMore biography.\n\\end{IEEEbiographynophoto}\n"), "x.tex")
+    assert [d.lex.source[b.span.start:b.span.end] for b in _paras(d)] == ["Last words."]
+
+
+def test_heading_titles_labels_and_levels():
+    d = parse_tex(_wrap("\\section[Short]{\\label{sec:one}First heading:\\protect\\\\ The line\nbreak was forced}\n"
+                        "Body one.\n\\subsection{Second\\label{sec:two}}\nBody two.\n\\paragraph{Run-in} Text of it.\n"
+                        "\\subparagraph*{Deeper}\nDeep text.\n\\section{}\nEmpty title.\n"), "x.tex")
+    assert [(s.title, s.label, s.level) for s in d.sections] == [
+        ("First heading:\\protect\\\\ The line break was forced", "sec:one", 1), ("Second", "sec:two", 2),
+        ("Run-in", None, 4), ("Deeper", None, 5), ("", None, 1)]
+    assert d.sections[2].parent == 1 and d.sections[3].parent == 2 and d.sections[3].starred
+    assert [d.lex.source[b.span.start:b.span.end] for b in _paras(d)][:3] == ["Body one.", "Body two.", "Text of it."]
+
+
+def test_float_environments():
+    envs = ["scheme", "chart", "graph", "algorithm", "listing", "video", "teaserfigure", "SCfigure", "wrapfigure",
+            "sidewaysfigure", "sidewaystable", "figure*", "table*", "wraptable"]
+    body = "".join(f"\\begin{{{e}}}{{r}}\\includegraphics{{g{i}}}\\caption{{Cap {i}.}}\\label{{f:{i}}}\\end{{{e}}}\n"
+                   for i, e in enumerate(envs))
+    d = parse_tex(_wrap("\\section{A}\nText.\n" + body +
+                        "\\begin{figure}\\begin{wrapfigure}{r}\\caption{In.}\\end{wrapfigure}\\label{outer}\\end{figure}\n"),
+                  "x.tex")
+    got = [(f.kind, f.label) for f in d.floats]
+    assert got[:len(envs)] == [("table" if "table" in e else "figure", f"f:{i}") for i, e in enumerate(envs)]
+    assert len(d.floats) == len(envs) + 1 and d.floats[-1].label == "outer"
+    assert all(f.caption is not None for f in d.floats) and _paras(d)[0].span.end < d.floats[0].span.start

@@ -67,6 +67,7 @@ class SyncSnapshot:
     commit: CommitInfo
     docs: tuple[ParsedDoc, ...]
     bib_keys: frozenset[str]
+    reparse: bool = False   # same commit, newer parser: update the stored units in place
 
 
 @dataclass(frozen=True)
@@ -168,7 +169,7 @@ def _remove_link(conn: sqlite3.Connection, cmd: RemoveLink, seq: int) -> tuple[s
 
 
 def _sync_snapshot(conn: sqlite3.Connection, cmd: SyncSnapshot, seq: int) -> tuple[str, str | None]:
-    if conn.execute("SELECT 1 FROM snapshots WHERE sha=?", (cmd.commit.sha,)).fetchone():
+    if conn.execute("SELECT 1 FROM snapshots WHERE sha=?", (cmd.commit.sha,)).fetchone() and not cmd.reparse:
         return "noop", "known sha"
     apply_snapshot(conn, seq, cmd)
     return "applied", None

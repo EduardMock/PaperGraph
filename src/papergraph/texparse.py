@@ -6,8 +6,10 @@ Offsets are character offsets into the source, end exclusive.
 """
 from __future__ import annotations
 
+import posixpath
 import re
-from dataclasses import dataclass
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, field, replace
 
 from papergraph.sentences import DISPLAY_ENVS, split_sentences
 from papergraph.texlex import LexResult, Span, lex, line_of
@@ -17,7 +19,7 @@ from papergraph.texlex import LexResult, Span, lex, line_of
 class Section:
     title: str
     label: str | None
-    level: int  # 1 = \section, 2 = \subsection, 3 = \subsubsection
+    level: int  # 1 = \section, 2 = \subsection, 3 = \subsubsection, 4 = \paragraph, 5 = \subparagraph
     starred: bool
     span: Span  # heading start to next heading of level <= own, or body end
     line: int
@@ -37,7 +39,7 @@ class Block:
 
 @dataclass(frozen=True)
 class Float:
-    kind: str  # figure | table
+    kind: str  # table for any *table* environment, else figure
     label: str | None
     span: Span
     line: int
@@ -45,6 +47,19 @@ class Float:
     graphics: list[str]
     src: str | None
     caption: int | None  # index into ParsedDoc.blocks
+
+
+@dataclass(frozen=True)
+class Include:
+    command: str  # input | include | subfile | import | subimport
+    target: str  # the project path it resolved to, or the raw argument when not found
+    span: Span
+    line: int
+    found: bool = False
+
+
+# A section that is open at an include point: (doc index, section index, level), outermost first.
+Open = tuple[int, int, int]
 
 
 @dataclass(frozen=True)
@@ -56,14 +71,27 @@ class ParsedDoc:
     floats: list[Float]
     labels: dict[str, int]  # label -> offset of the \label command
     body: Span
+    includes: list[Include] = field(default_factory=list)
+    # Set by parse_project for a file in a multi-file paper:
+    part: str = ""  # main | si: the paper part of the file; "" = by position (first doc main, others si)
+    outer: tuple[Open, ...] = ()  # sections of the including files open at the include point
+    order: tuple[int, ...] = ()  # include-command offsets from the top file down to this one
 
 
 _BEGIN_DOC = re.compile(r"\\begin\s*\{document\}")
 _END_DOC = re.compile(r"\\end\s*\{document\}")
-_HEADING = re.compile(r"\\((?:sub){0,2})section(\*?)\s*\{")
+_HEADING = re.compile(r"\\(section|subsection|subsubsection|paragraph|subparagraph)(\*?)\s*(?:\[[^\]]*\]\s*)?\{")
+_LEVEL = {"section": 1, "subsection": 2, "subsubsection": 3, "paragraph": 4, "subparagraph": 5}
+_TITLE_LINES = 5  # a heading title may wrap over this many lines
+_LABEL_IN_TITLE = re.compile(r"\\label\s*\{([^{}\n]*)\}")
 _LABEL = re.compile(r"\\label\s*\{([^{}\n]*)\}")
 _LABEL_AFTER_HEADING = re.compile(r"[ \t]*(?:\n[ \t]*)?\\label\s*\{([^{}\n]*)\}")
-_FLOAT_BEGIN = re.compile(r"\\begin\s*\{(figure|table)(\*?)\}")
+FLOAT_ENVS = ("figure", "table", "scheme", "chart", "graph", "algorithm", "listing", "video", "teaserfigure",
+              "SCfigure", "SCtable", "wrapfigure", "wraptable", "sidewaysfigure", "sidewaystable")
+_FLOAT_BEGIN = re.compile(r"\\begin\s*\{(" + "|".join(FLOAT_ENVS) + r")(\*?)\}")
+# Environments whose body is not paper prose: never split into paragraphs.
+SKIPPED_ENVS = ("thebibliography", "IEEEbiography", "IEEEbiographynophoto")
+_SKIP_BEGIN = re.compile(r"\\begin\s*\{(" + "|".join(SKIPPED_ENVS) + r")\}")
 _GRAPHICS = re.compile(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}")
 _CAPTION = re.compile(r"\\caption\s*(?:\[[^\]]*\])?\s*\{")
 _SRC = re.compile(r"\s*src:\s*(\S+)")
@@ -79,12 +107,21 @@ _NO_PROSE = {
     "footnotetext": 1, "bibliography": 1, "bibliographystyle": 1, "label": 1, "vspace": 1, "hspace": 1,
     "thispagestyle": 1, "pagestyle": 1, "maketitle": 0, "noindent": 0, "clearpage": 0, "newpage": 0,
     "appendix": 0, "tableofcontents": 0, "centering": 0, "smallskip": 0, "medskip": 0, "bigskip": 0,
+    "input": 1, "include": 1, "subfile": 1, "import": 2, "subimport": 2, "includeonly": 1,
+    "printbibliography": 0, "addbibresource": 1, "nocite": 1,
 }
+_INCLUDE = re.compile(
+    r"\\(input|include|subfile)\s*\{([^{}\n]*)\}"
+    r"|\\(import|subimport)\*?\s*\{([^{}\n]*)\}\s*\{([^{}\n]*)\}")
+_ENV_MARK = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}(?:\s*\[[^\]]*\])?")  # environment names are not prose
 _ARG_OPEN = re.compile(r"\s*(?:\[[^\]]*\])?\s*\{")
 _NO_PROSE_CMD = re.compile(r"\\(" + "|".join(_NO_PROSE) + r")\b\*?")
 
 
-def parse_tex(source: str, file: str, abstract_macro: str | None = None) -> ParsedDoc:
+def parse_tex(source: str, file: str, abstract_macro: str | None = None, included: bool = False) -> ParsedDoc:
+    """Structure of one file. Text before the first heading is front matter (title, authors, the
+    abstract), except in an `included` file, where it is prose of the including section, and after
+    an include command in the main file, where it follows included text."""
     lx = lex(source)
     m = lx.masked
     body = _body(m)
@@ -134,9 +171,18 @@ def parse_tex(source: str, file: str, abstract_macro: str | None = None) -> Pars
             blocks.append(block("caption", cap, split_sentences(m, cap, source), fi))
 
     float_spans = [f[1] for f in raw_floats]
-    for hi, (_, content_start, *_) in enumerate(headings):
-        region_end = headings[hi + 1][0] if hi + 1 < len(headings) else body.end
-        for seg in _subtract(Span(content_start, region_end), float_spans):
+    includes = [Include(im.group(1) or im.group(3), (im.group(2) or "").strip() if im.group(1)
+                        else posixpath.join(im.group(4).strip(), im.group(5).strip()),
+                        Span(im.start(), im.end()), line_of(lx, im.start()))
+                for im in _INCLUDE.finditer(m, body.start, body.end)]
+    first = headings[0][0] if headings else body.end
+    lead = body.start if included else next((i.span.end for i in includes if i.span.start < first), first)
+    regions = [(lead, first)] if lead < first else []
+    regions += [(content_start, headings[hi + 1][0] if hi + 1 < len(headings) else body.end)
+                for hi, (_, content_start, *_) in enumerate(headings)]
+    holes = float_spans + [b.span for b in blocks if b.kind == "abstract"] + _skipped(m, body)
+    for lo, hi in regions:
+        for seg in _subtract(Span(lo, hi), holes):
             for para in _paragraphs(source, m, seg):
                 blocks.append(block("paragraph", para, split_sentences(m, para, source), None))
 
@@ -147,7 +193,119 @@ def parse_tex(source: str, file: str, abstract_macro: str | None = None) -> Pars
               caption_of.get(fi))
         for fi, (kind, fspan, label, graphics, src, _) in enumerate(raw_floats)
     ]
-    return ParsedDoc(file, lx, sections, blocks, floats, labels, body)
+    return ParsedDoc(file, lx, sections, blocks, floats, labels, body, includes)
+
+
+# ---------------------------------------------------------------- multi-file papers
+
+def _resolve_include(inc: Include, includer: str, tree: Collection[str]) -> str | None:
+    """Project path of an included file: relative to the project root (as LaTeX does), else to the
+    including file's folder; `.tex` is added when the name has no such suffix. \\subimport is
+    relative to the including file's folder only."""
+    here = posixpath.dirname(includer)
+    bases = [here] if inc.command == "subimport" else ["", here]
+    name = inc.target
+    names = [name + ".tex", name] if not name.endswith(".tex") else [name]
+    for base in dict.fromkeys(bases):
+        for n in names:
+            path = posixpath.normpath(posixpath.join(base, n))
+            if not path.startswith(("../", "/")) and path in tree:
+                return path
+    return None
+
+
+def with_parts(docs) -> list[ParsedDoc]:
+    """Docs with their part set: docs built without parse_project count as main (the first) and SI."""
+    return [d if d.part else replace(d, part="main" if i == 0 else "si") for i, d in enumerate(docs)]
+
+
+def section_at(doc: ParsedDoc, offset: int) -> int | None:
+    """Innermost section of doc whose span holds offset."""
+    found = None
+    for i, s in enumerate(doc.sections):
+        if s.span.start <= offset < s.span.end:
+            found = i
+    return found
+
+
+def open_sections(docs: list[ParsedDoc], di: int, offset: int) -> tuple[Open, ...]:
+    """The sections open at offset of docs[di], across include levels, outermost first."""
+    d = docs[di]
+    stack = list(d.outer)
+    chain, i = [], section_at(d, offset)
+    while i is not None:
+        chain.append(i)
+        i = d.sections[i].parent
+    for i in reversed(chain):
+        level = d.sections[i].level
+        while stack and stack[-1][2] >= level:
+            stack.pop()
+        stack.append((di, i, level))
+    return tuple(stack)
+
+
+def section_parent(docs: list[ParsedDoc], di: int, si: int) -> tuple[int, int] | None:
+    """(doc, section) of the parent of section si of docs[di]; a top section of an included file
+    nests under the innermost section of a lower level open at the include point."""
+    d = docs[di]
+    s = d.sections[si]
+    if s.parent is not None:
+        return di, s.parent
+    for dj, sj, level in reversed(d.outer):
+        if level < s.level:
+            return dj, sj
+    return None
+
+
+def block_section(docs: list[ParsedDoc], di: int, section: int | None) -> tuple[int, int] | None:
+    """(doc, section) a block or other item of docs[di] belongs to; one before the file's first
+    heading belongs to the section open at the include point."""
+    if section is not None:
+        return di, section
+    d = docs[di]
+    return d.outer[-1][:2] if d.outer else None
+
+
+def parse_project(read: Callable[[str], str], tree: Collection[str], main: str, si: str | None = None,
+                  abstract_macro: str | None = None) -> list[ParsedDoc]:
+    """Parse main and SI and every file they \\input, \\include, \\subfile or \\import, recursively, in
+    reading order: main, its includes depth first, then SI and its includes. Each file is its own
+    doc; a missing file is kept as an Include with found=False, a file already parsed (a cycle or a
+    repeat) is not parsed again. A missing SI is skipped; a missing main raises FileNotFoundError."""
+    docs: list[ParsedDoc] = []
+    seen: set[str] = set()
+
+    def visit(file: str, source: str, part: str, outer: tuple[Open, ...], order: tuple[int, ...]) -> None:
+        seen.add(file)
+        doc = parse_tex(source, file, abstract_macro=abstract_macro, included=bool(order))
+        di = len(docs)
+        incs, todo = [], []
+        for inc in doc.includes:
+            path = _resolve_include(inc, file, tree)
+            if path is None:
+                incs.append(inc)
+                continue
+            incs.append(replace(inc, target=path, found=True))
+            todo.append((path, inc))
+        docs.append(replace(doc, includes=incs, part=part, outer=outer, order=order))
+        for path, inc in todo:
+            if path in seen:
+                continue
+            try:
+                text = read(path)
+            except FileNotFoundError:
+                continue
+            visit(path, text, part, open_sections(docs, di, inc.span.start), order + (inc.span.start,))
+
+    visit(main, read(main), "main", (), ())
+    if si and si not in seen:
+        try:
+            text = read(si)
+        except FileNotFoundError:
+            text = None
+        if text is not None:
+            visit(si, text, "si", (), ())
+    return docs
 
 
 def _body(m: str) -> Span:
@@ -192,21 +350,44 @@ def _trim(m: str, span: Span) -> Span | None:
 
 
 def _headings(m: str, source: str, body: Span) -> list[tuple[int, int, str, str | None, int, bool]]:
-    """(start, content_start, title, label, level, starred) per heading, in order."""
+    """(start, content_start, title, label, level, starred) per heading, in order.
+
+    The title runs to its matching brace, over a few lines at most; a \\label inside it is the
+    section's label and leaves the title, as does one right after the heading."""
     out = []
     for hm in _HEADING.finditer(m, body.start, body.end):
-        eol = _line_end(m, hm.end(), body.end)
-        close = _match_brace(m, hm.end() - 1, eol)
-        title_end = close if close is not None else eol
-        content_start = close + 1 if close is not None else eol
-        label = None
+        hi = hm.end()
+        for _ in range(_TITLE_LINES):
+            hi = _line_end(m, hi, body.end) + 1
+        hi = min(hi, body.end)
+        close = _match_brace(m, hm.end() - 1, hi)
+        if close is None:
+            close_at = _line_end(m, hm.end(), body.end)
+            title_end, content_start = close_at, close_at
+        else:
+            title_end, content_start = close, close + 1
+        title, label = source[hm.end():title_end], None
+        lt = _LABEL_IN_TITLE.search(m, hm.end(), title_end)
+        if lt:
+            label = lt.group(1).strip()
+            title = source[hm.end():lt.start()] + source[lt.end():title_end]
         lm = _LABEL_AFTER_HEADING.match(m, content_start, body.end)
         if lm:
-            label = lm.group(1).strip()
+            label = label or lm.group(1).strip()
             content_start = lm.end()
-        level = len(hm.group(1)) // 3 + 1
-        out.append((hm.start(), content_start, source[hm.end():title_end].strip(), label, level,
+        out.append((hm.start(), content_start, " ".join(title.split()), label, _LEVEL[hm.group(1)],
                     hm.group(2) == "*"))
+    return out
+
+
+def _skipped(m: str, body: Span) -> list[Span]:
+    """Spans of the non-prose environments (bibliography, biographies), to the body end when unclosed."""
+    out = []
+    for sm in _SKIP_BEGIN.finditer(m, body.start, body.end):
+        if out and sm.start() < out[-1].end:
+            continue
+        em = re.compile(r"\\end\s*\{" + sm.group(1) + r"\}").search(m, sm.end(), body.end)
+        out.append(Span(sm.start(), em.end() if em else body.end))
     return out
 
 
@@ -226,13 +407,19 @@ def _sections(lx: LexResult, headings, body: Span) -> list[Section]:
 def _floats(lx: LexResult, body: Span, headings):
     """(kind, span, label, graphics, src, caption_inner_span) per float, in order."""
     m = lx.masked
-    starts = [fm.start() for fm in _FLOAT_BEGIN.finditer(m, body.start, body.end)]
-    stops = sorted([*starts, *(h[0] for h in headings), body.end])
+    begins = list(_FLOAT_BEGIN.finditer(m, body.start, body.end))
+    stops = sorted([*(h[0] for h in headings), body.end])
     out = []
-    for fm in _FLOAT_BEGIN.finditer(m, body.start, body.end):
-        # an unclosed float stops at the next float, heading or body end
+    for fm in begins:
+        if out and fm.start() < out[-1][1].end:
+            continue   # a float inside a float (a wrapfigure in a figure) is part of the outer one
+        # an unclosed float stops at the next float of its own kind, the next heading or the body end
         limit = next(s for s in stops if s > fm.start())
+        same = next((b.start() for b in begins if b.start() > fm.start() and b.group(0) == fm.group(0)), limit)
+        limit = min(limit, same)
         em = re.compile(r"\\end\s*\{" + fm.group(1) + re.escape(fm.group(2)) + r"\}").search(m, fm.end(), limit)
+        if em is None:
+            limit = min(limit, next((b.start() for b in begins if b.start() > fm.start()), limit))
         span = Span(fm.start(), em.end() if em else limit)
         lm = _LABEL.search(m, span.start, span.end)
         graphics = [g.group(1).strip() for g in _GRAPHICS.finditer(m, span.start, span.end)]
@@ -248,7 +435,8 @@ def _floats(lx: LexResult, body: Span, headings):
         if cm:
             close = _match_brace(m, cm.end() - 1, span.end)
             cap = Span(cm.end(), close if close is not None else (em.start() if em else span.end))
-        out.append((fm.group(1), span, lm.group(1).strip() if lm else None, graphics, src, cap))
+        kind = "table" if "table" in fm.group(1).lower() else "figure"
+        out.append((kind, span, lm.group(1).strip() if lm else None, graphics, src, cap))
     return out
 
 
@@ -292,12 +480,13 @@ def _close_run(m: str, run: Span, out: list[Span]) -> None:
 
 
 def _has_prose(text: str) -> bool:
-    """Whether text holds prose: letters left after removing display math and known no-prose commands.
+    """Whether text holds prose: letters left after removing display math, environment markers and
+    known no-prose commands.
 
     Only the arguments of the commands in ``_NO_PROSE`` are discarded; an argument whose
     brace never closes keeps the rest of the text, so an unbalanced brace cannot drop prose.
     """
-    text = _DISPLAY_ATOM.sub(" ", text)
+    text = _ENV_MARK.sub(" ", _DISPLAY_ATOM.sub(" ", text))
     kept: list[str] = []
     pos = 0
     for cm in _NO_PROSE_CMD.finditer(text):

@@ -85,7 +85,7 @@ def test_frontmatter_and_links(synced, paper):
     files = render_vault(synced, paper)
     pep = files["sections/sec-pep.md"]
     assert pep.startswith("---\ntype: paper-section\npaper: MINI\nid: ")
-    assert 'label: "sec:pep"\nstatus: active\nwords: 12\nword_target:\nmode: observe\nflag:\n' \
+    assert 'label: "sec:pep"\nstatus: active\nwords: 13\nword_target:\nmode: observe\nflag:\n' \
            "tags: [papergraph/section]\ngenerated: true\n---\n" in pep
     assert "[[figures/fig-pep|Figure fig:pep]]" in pep and "[[sections/sec-results|Results]]" in pep
     assert "[[sections/sec-pep|Peptides]]" in files["figures/fig-pep.md"]
@@ -156,3 +156,15 @@ def test_retired_note_survives_when_live_unit_takes_its_path(synced, paper, mini
     assert "status: active" in files["sections/catalyst.md"] and split_notes(files["sections/catalyst.md"])[1] == ""
     assert "status: removed" in files[moved] and split_notes(files[moved])[1] == "why removed"
     assert owner_of(moved, synced, paper.main) == cat and owner_of("sections/catalyst.md", synced, paper.main) == new
+
+
+def test_untitled_section_display(conn, paper):
+    from papergraph.serve import graph_data
+    from papergraph.lint import lint_docs
+    src = "\\begin{document}\n\\section{A}\\label{a}\nText \\ref{a}.\n\\section{}\nMore text.\n\\end{document}\n"
+    snap(conn, src, "u1")
+    files = render_vault(conn, paper)
+    assert "# (untitled)" in files["sections/untitled.md"] and "|(untitled)]]" in files["0_MINI.md"]
+    assert [n["title"] for n in graph_data(conn, paper)["nodes"] if n["kind"] == "section"] == ["A", "(untitled)"]
+    msgs = [f.message for f in lint_docs([parse_tex(src, "main.tex")], frozenset()) if f.rule == "section-unlabelled"]
+    assert msgs == ["Section '(untitled)' has no label"]
