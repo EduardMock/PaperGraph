@@ -40,3 +40,28 @@ def test_classify(repos, tmp_path):
     m = Mirror.ensure(tmp_path / "m.git", repos.source); m.fetch()
     assert [classify_origin(c) for c in m.log("main", limit=2)] == ["local", "overleaf"]
     assert classify_origin(CommitInfo("a", None, "x", "x", "t", "papergraph: K: abc")) == "papergraph"
+
+def test_fetch_error_hides_credentials(repos, tmp_path):
+    git(repos.source, "remote", "set-url", "origin", "https://user:SECRET@127.0.0.1:9/x.git")
+    m = Mirror.ensure(tmp_path / "m.git", repos.source)
+    assert "SECRET" not in (m.path / "config").read_text()
+    assert stat.S_IMODE((m.path / "config.remote").stat().st_mode) == 0o600
+    with pytest.raises(RuntimeError) as ei:
+        m.fetch()
+    assert "SECRET" not in str(ei.value) and "SECRET" not in repr(ei.value.args)
+    assert ei.value.__cause__ is None and ei.value.__suppress_context__
+
+def test_ensure_updates_changed_url(repos, tmp_path):
+    m = Mirror.ensure(tmp_path / "m.git", repos.source)
+    git(repos.source, "remote", "set-url", "origin", str(repos.remote) + "/")
+    m = Mirror.ensure(tmp_path / "m.git", repos.source)
+    assert git(m.path, "config", "--get", "remote.origin.url") == str(repos.remote) + "/"
+
+def test_config_private_after_fetch(repos, tmp_path):
+    m = Mirror.ensure(tmp_path / "m.git", repos.source); m.fetch()
+    assert stat.S_IMODE((m.path / "config").stat().st_mode) == 0o600
+
+def test_export(repos, tmp_path):
+    m = Mirror.ensure(tmp_path / "m.git", repos.source); m.fetch()
+    m.export(m.head("main"), tmp_path / "out" / "x")
+    assert (tmp_path / "out" / "x" / "main.tex").read_text().startswith("\\documentclass")
