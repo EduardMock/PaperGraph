@@ -29,6 +29,7 @@ class WriteReport:
     written: list[str]
     deleted: list[str]
     unchanged: int
+    skipped: list[str]  # tracked files edited since the last write and not yet ingested; left as they are
 
 
 def _normalise(content: str) -> str:
@@ -56,26 +57,40 @@ def ingest_user_edits(conn: sqlite3.Connection, vault: Path, *, main: str) -> li
     """
     vault = Path(vault)
     rows = conn.execute("SELECT path, sha256, owner_id FROM vault_files WHERE owner_id IS NOT NULL ORDER BY path").fetchall()
-    notes = {r[0]: r[1] for r in conn.execute("SELECT owner_id, body FROM notes")}
+    notes = _notes(conn)
     out = []
     for path, sha, owner in rows:
         disk = _read(vault / path)
         if disk is None or _sha(disk) == sha:
             continue
-        generated, body = split_notes(disk)
-        has_marker = NOTES_MARKER in generated
-        if not has_marker:
-            body = disk.strip()
-        current = owner_of(path, conn, main)
-        if current != owner and (not body or body == (notes.get(current) or "").strip()):
-            continue
-        stored = notes.get(owner)
-        if body == (stored or "").strip():
-            continue
-        if not body and not (has_marker and current == owner):
-            continue
-        out.append(SetNote(owner, body, text_hash(stored) if stored is not None else None))
+        cmd = _user_edit(conn, path, disk, owner, notes, main)
+        if cmd is not None:
+            out.append(cmd)
     return out
+
+
+def _notes(conn: sqlite3.Connection) -> dict[str, str]:
+    return {r[0]: r[1] for r in conn.execute("SELECT owner_id, body FROM notes")}
+
+
+def _user_edit(conn: sqlite3.Connection, path: str, disk: str, owner: str | None, notes: dict[str, str],
+               main: str) -> SetNote | None:
+    """The note edit that `disk` (a tracked file changed since its last write) carries for `owner`, if any."""
+    if owner is None:
+        return None
+    generated, body = split_notes(disk)
+    has_marker = NOTES_MARKER in generated
+    if not has_marker:
+        body = disk.strip()
+    current = owner_of(path, conn, main)
+    if current != owner and (not body or body == (notes.get(current) or "").strip()):
+        return None
+    stored = notes.get(owner)
+    if body == (stored or "").strip():
+        return None
+    if not body and not (has_marker and current == owner):
+        return None
+    return SetNote(owner, body, text_hash(stored) if stored is not None else None)
 
 
 def _write_atomic(path: Path, content: str) -> None:
@@ -92,17 +107,33 @@ def _write_atomic(path: Path, content: str) -> None:
 
 def write_vault(conn: sqlite3.Connection, vault: Path, files: dict[str, str], *, main: str) -> WriteReport:
     """Write rendered files whose content differs from disk, track them in vault_files, delete
-    tracked files no longer rendered. `main` is the paper's main file (for note owners)."""
+    tracked files no longer rendered. `main` is the paper's main file (for note owners).
+
+    A tracked file whose disk content changed since its last write and still carries a note edit
+    that is not stored (saved after ingest ran) is neither replaced nor deleted; the next sync
+    ingests it. Edits to the generated part alone are overwritten, as on every regeneration.
+    """
     vault = Path(vault)
     snapshot = current_snapshot(conn)
     snapshot_id = snapshot["id"] if snapshot is not None else None
-    written, unchanged = [], 0
+    tracked = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT path, sha256, owner_id FROM vault_files")}
+    notes = _notes(conn)
+
+    def unsaved_edit(path: str, disk: str | None) -> bool:
+        if disk is None or path not in tracked or _sha(disk) == tracked[path][0]:
+            return False
+        return _user_edit(conn, path, disk, tracked[path][1], notes, main) is not None
+
+    written, skipped, unchanged = [], [], 0
     for path in sorted(files):
         content = _normalise(files[path])
         sha = _sha(content)
         disk = _read(vault / path)
         if disk is not None and _sha(disk) == sha:
             unchanged += 1
+        elif unsaved_edit(path, disk):
+            skipped.append(path)
+            continue
         else:
             _write_atomic(vault / path, content)
             written.append(path)
@@ -114,12 +145,16 @@ def write_vault(conn: sqlite3.Connection, vault: Path, files: dict[str, str], *,
             (path, sha, owner_of(path, conn, main), snapshot_id),
         )
         conn.commit()
-    deleted = sorted(r[0] for r in conn.execute("SELECT path FROM vault_files") if r[0] not in files)
-    for path in deleted:
+    deleted = []
+    for path in sorted(p for p in tracked if p not in files):
+        if unsaved_edit(path, _read(vault / path)):
+            skipped.append(path)
+            continue
         (vault / path).unlink(missing_ok=True)
         conn.execute("DELETE FROM vault_files WHERE path=?", (path,))
         conn.commit()
-    return WriteReport(written, deleted, unchanged)
+        deleted.append(path)
+    return WriteReport(written, deleted, unchanged, skipped)
 
 
 def _run(args: list[str], check: bool = True) -> subprocess.CompletedProcess:

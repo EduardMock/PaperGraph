@@ -141,3 +141,18 @@ def test_words_report_own_and_total(synced, paper):
     assert sec["sec-results"]["words"] == 0 and total > 0
     assert f"| [[sections/sec-results\\|Results]] | 0 | {total} |  |  |" in words
     assert f"| [[sections/sec-results\\|Results]] | {total} |" in render_vault(synced, paper)["0_MINI.md"]
+
+
+def test_retired_note_survives_when_live_unit_takes_its_path(synced, paper, mini_dir):
+    text = (mini_dir / "main.tex").read_text()
+    cat = [u for u in current_units(synced, "section") if u["slug"] == "catalyst"][0]["id"]
+    execute(synced, SetNote(cat, "why removed", None), "edm", "cli")
+    snap(synced, text.replace("\\subsection{Catalyst}\n", ""), "a2", "a1")
+    snap(synced, text, "a3", "a2")
+    new = [u for u in current_units(synced, "section") if u["slug"] == "catalyst"][0]["id"]
+    assert new != cat
+    files = render_vault(synced, paper)
+    moved = f"sections/catalyst-removed-{cat}.md"
+    assert "status: active" in files["sections/catalyst.md"] and split_notes(files["sections/catalyst.md"])[1] == ""
+    assert "status: removed" in files[moved] and split_notes(files[moved])[1] == "why removed"
+    assert owner_of(moved, synced, paper.main) == cat and owner_of("sections/catalyst.md", synced, paper.main) == new

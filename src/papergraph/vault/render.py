@@ -115,15 +115,20 @@ def note_path(unit: sqlite3.Row, main: str) -> str | None:
 
 def _note_owners(units: list[sqlite3.Row], notes: dict[str, str], main: str) -> dict[str, sqlite3.Row]:
     """Path -> unit for every note to render: live units (in the given order) win a path, then
-    retired units with a non-empty note, most recently retired first."""
+    retired units with a non-empty note, most recently retired first. A retired unit whose path is
+    taken renders at `<path>-removed-<unit id>.md`, so its note never disappears."""
     live = [r for r in units if r["retired_snapshot"] is None]
     retired = [r for r in units if r["retired_snapshot"] is not None and (notes.get(r["id"]) or "").strip()]
     retired.sort(key=lambda r: (-r["retired_snapshot"], r["id"]))
     out: dict[str, sqlite3.Row] = {}
-    for r in live + retired:
+    for r in live:
         path = note_path(r, main)
         if path is not None:
             out.setdefault(path, r)
+    for r in retired:
+        path = note_path(r, main)
+        if path is not None:
+            out[path if path not in out else f"{path.removesuffix('.md')}-removed-{r['id']}.md"] = r
     return out
 
 
@@ -164,17 +169,19 @@ class _View:
             self.unit_refs.setdefault(uid, []).append(ref)
         self.todos = conn.execute("SELECT * FROM todos ORDER BY file, line, id").fetchall()
         self.dormant = conn.execute("SELECT * FROM dormant ORDER BY file, line_start, id").fetchall()
+        owners = _note_owners([r for r in rows if r["kind"] == "section" or r["kind"] in _FLOAT_KINDS],
+                              self.notes, paper.main)
+        self.paths = {r["id"]: p for p, r in owners.items()}
         self.findings = conn.execute(
             "SELECT * FROM findings WHERE status IN ('open', 'dismissed') ORDER BY file, line, rule, fp").fetchall()
         snap = current_snapshot(conn)
         self.sha = snap["sha"][:7] if snap is not None else ""
 
     def rendered(self, kinds: tuple[str, ...]) -> list[sqlite3.Row]:
-        rows = [r for r in self.by_id.values() if r["kind"] in kinds]
-        return list(_note_owners(rows, self.notes, self.paper.main).values())
+        return [self.by_id[uid] for uid in self.paths if self.by_id[uid]["kind"] in kinds]
 
     def path(self, r: sqlite3.Row) -> str | None:
-        return note_path(r, self.paper.main)
+        return self.paths.get(r["id"]) or note_path(r, self.paper.main)
 
     def resolve(self, label: str, from_file: str) -> sqlite3.Row | None:
         """The live unit with this label: same file first, then the main file, then any."""

@@ -1,5 +1,5 @@
 from papergraph.commands import SetNote, execute
-from papergraph.vault.render import NOTES_MARKER, render_vault
+from papergraph.vault.render import NOTES_MARKER, render_vault, split_notes
 from papergraph.vault.writer import commit_vault, ingest_user_edits, write_vault
 from helpers import snap
 
@@ -87,3 +87,36 @@ def test_non_utf8_file_does_not_abort(synced, paper, tmp_path):
     v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/introduction.md"
     p.write_bytes(p.read_bytes() + b"caf\xe9\n")
     assert [c.body for c in ingest_user_edits(synced, v, main=paper.main)] == ["caf\ufffd"]
+
+
+def test_edit_saved_after_ingest_is_not_overwritten(synced, paper, tmp_path, mini_dir):
+    v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/introduction.md"
+    snap(synced, (mini_dir / "main.tex").read_text().replace("groups similar frames", "groups related frames"), "a2", "a1")
+    p.write_text(p.read_text() + "late edit\n")          # saved between ingest and write
+    r = write_vault(synced, v, render_vault(synced, paper), main=paper.main)
+    assert r.skipped == ["sections/introduction.md"] and "sections/introduction.md" not in r.written
+    assert p.read_text().endswith("late edit\n")
+    r = roundtrip(synced, paper, v)                       # next sync ingests it, then rewrites the file
+    assert r.skipped == [] and "sections/introduction.md" in r.written
+    assert split_notes(p.read_text())[1] == "late edit" and "groups related frames" in p.read_text()
+
+
+def test_edited_file_is_not_deleted_before_ingest(synced, paper, tmp_path, mini_dir):
+    v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/catalyst.md"
+    snap(synced, (mini_dir / "main.tex").read_text().replace("\\subsection{Catalyst}\n", ""), "a2", "a1")
+    p.write_text(p.read_text() + "keep this\n")
+    r = write_vault(synced, v, render_vault(synced, paper), main=paper.main)
+    assert r.skipped == ["sections/catalyst.md"] and r.deleted == [] and p.exists()
+    r = roundtrip(synced, paper, v)
+    assert r.deleted == [] and "status: removed" in p.read_text() and split_notes(p.read_text())[1] == "keep this"
+
+
+def test_deliberate_note_clear(synced, paper, tmp_path):
+    v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/introduction.md"
+    p.write_text(p.read_text() + "temporary thought\n"); roundtrip(synced, paper, v)
+    uid = synced.execute("SELECT owner_id FROM vault_files WHERE path='sections/introduction.md'").fetchone()[0]
+    assert synced.execute("SELECT body FROM notes WHERE owner_id=?", (uid,)).fetchone()[0] == "temporary thought"
+    gen, _ = split_notes(p.read_text()); p.write_text(gen)
+    roundtrip(synced, paper, v)
+    assert synced.execute("SELECT body FROM notes WHERE owner_id=?", (uid,)).fetchone()[0] == ""
+    assert split_notes(p.read_text())[1] == ""

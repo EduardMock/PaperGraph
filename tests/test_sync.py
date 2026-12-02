@@ -113,3 +113,20 @@ def test_open_block_finding_resolves_when_fixed(cfg, repos, mini_dir):
     commit_file(repos, "main.tex", base.replace(old, "Peptides cluster cleanly in every run we made."))
     sync_paper(cfg, "MINI")
     assert db.execute("SELECT status FROM findings WHERE fp=?", (fp,)).fetchone()[0] == "resolved"
+
+def test_edit_between_ingest_and_write_survives_sync(cfg, repos, mini_dir, monkeypatch):
+    import papergraph.sync as sync_mod
+    sync_paper(cfg, "MINI")
+    p = cfg.vault_path("MINI") / "sections/introduction.md"
+    commit_file(repos, "main.tex", (mini_dir / "main.tex").read_text().replace("groups similar frames", "groups related frames"))
+    real = sync_mod.ingest_user_edits
+    def late_edit(*a, **k):
+        out = real(*a, **k)
+        p.write_text(p.read_text() + "saved during sync\n")
+        return out
+    monkeypatch.setattr(sync_mod, "ingest_user_edits", late_edit)
+    r = sync_paper(cfg, "MINI")
+    assert r.write.skipped == ["sections/introduction.md"] and p.read_text().endswith("saved during sync\n")
+    monkeypatch.setattr(sync_mod, "ingest_user_edits", real)
+    r = sync_paper(cfg, "MINI")
+    assert r.write.skipped == [] and "groups related frames" in p.read_text() and p.read_text().endswith("saved during sync\n")
