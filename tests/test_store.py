@@ -99,7 +99,7 @@ def test_multi_file_snapshot(conn):
     assert order == ["Introduction", "Deep", "Methods", "Details"]       # reading order across files
     orphan = next(r for r in rows if r["kind"] == "paragraph" and r["file"] == "sec/details.tex"
                   and r["parent_id"] == secs["Methods"]["id"])
-    assert orphan["words"] == 4 and secs["Introduction"]["words"] == 11   # own text + heading-less text of deep
+    assert orphan["words"] == 4 and secs["Introduction"]["words"] == 12   # own text + heading-less text of deep
     assert conn.execute("SELECT resolved FROM refs WHERE target='sec:d'").fetchone()[0] == 1   # across files
     parts = json.loads(conn.execute("SELECT value FROM meta WHERE key='docs'").fetchone()[0])
     assert [p["file"] for p in parts] == [d.file for d in docs] and {p["part"] for p in parts} == {"main"}

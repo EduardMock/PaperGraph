@@ -45,6 +45,7 @@ class Dormant:
 
 
 _REF = re.compile(r"\\(ref|cref|Cref|eqref|autoref|cite[a-zA-Z]*)\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]*)\}")
+_KEY_NOISE = re.compile(r"\[[^\]]*\]|\*")
 _SI = re.compile(r"\b(Figure|Fig\.|Table)[~\s]?S(\d+)")
 _TODO = re.compile(r"\\(todo|TODO)\s*(?:\[[^\]]*\])?\s*\{")
 _PLAIN_TODO = re.compile(r"^\s*TODO:?\s*(.+)")
@@ -87,7 +88,7 @@ def extract_refs(doc: ParsedDoc) -> list[Ref]:
     for m in _REF.finditer(lx.masked, body.start, body.end):
         kind = "cite" if m.group(1).startswith("cite") else "ref"
         for key in m.group(2).split(","):
-            key = "".join(key.split())
+            key = "".join(_KEY_NOISE.sub("", key).split())   # natbib/mcite: *key, [note]key
             if key:
                 out.append(Ref(kind, key, m.start(), line_of(lx, m.start()), _block_at(doc, m.start())))
     for m in _SI.finditer(lx.masked, body.start, body.end):

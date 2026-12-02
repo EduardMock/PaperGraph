@@ -99,3 +99,31 @@ def test_multi_file_lint():
     found = {(f.rule, f.file, f.line) for f in lint_docs(docs, BIB)}
     assert ("input-missing", "main.tex", 12) in found
     assert not [f for f in found if f[0] in ("ref-unknown-label", "section-empty")]   # labels and sections span files
+
+
+def _w(body): return "\\begin{document}\n" + body + "\\end{document}\n"
+
+
+def test_section_unlabelled_only_when_the_file_labels_sections():
+    none = parse_tex(_w("\\section{A}\nText.\n\\section{B}\nMore.\n"), "a.tex")
+    some = parse_tex(_w("\\section{A}\\label{a}\nText \\ref{a}.\n\\section{B}\nMore.\n\\paragraph{Run}\nIn.\n"), "b.tex")
+    assert not [f for f in lint_docs([none], BIB) if f.rule == "section-unlabelled"]
+    assert [f.message for f in lint_docs([some], BIB) if f.rule == "section-unlabelled"] == ["Section 'B' has no label"]
+
+
+def test_para_truncated_false_alarms():
+    d = parse_tex(_w("\\section{A}\\label{a}\nWe list them as follows\n\n\\begin{itemize}\\item one.\\end{itemize}\n\n"
+                     "The code reads\n\\begin{verbatim}\nx = 1\n\\end{verbatim}\n\n"
+                     "The listing is\n\n\\begin{lstlisting}\ny\n\\end{lstlisting}\n\n"
+                     "\\hfill mds\n\n\\hfill August 26, 2015\n\n"
+                     "This part comes from a file\n\\input{part}\n\n"
+                     "This one really stops in the middle of\n"), "a.tex")
+    got = [f.line for f in lint_docs([d], BIB) if f.rule == "para-truncated"]
+    assert got == [25]
+
+
+def test_cite_keys_lose_stars_and_notes():
+    from papergraph.texitems import extract_refs
+    d = parse_tex(_w("Text \\cite{[See the note in ]feyn54,*Arduengo1992, *[x]epr} and \\citep[e.g.][p.~3]{kim2020}.\n"),
+                  "a.tex")
+    assert [r.target for r in extract_refs(d) if r.kind == "cite"] == ["feyn54", "Arduengo1992", "epr", "kim2020"]

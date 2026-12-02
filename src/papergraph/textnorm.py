@@ -8,7 +8,16 @@ import re
 from pylatexenc.latex2text import LatexNodes2Text
 
 _WS = re.compile(r"\s+")
-_REFS = re.compile(r"\\(?:cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|label)\*?(?:\s*\[[^\]]*\])*\s*\{[^{}]*\}")
+_REFS = re.compile(r"\\(cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|pageref|label)\*?(?:\s*\[[^\]]*\])*\s*\{[^{}]*\}")
+REF = "[ref]"
+_REF_TEXT = {"ref": REF, "cref": REF, "Cref": REF, "eqref": REF, "autoref": REF, "pageref": REF,
+             "citeauthor": "[author]", "Citeauthor": "[author]", "citeyear": "[year]", "citeyearpar": "[year]"}
+_LOGOS = re.compile(r"\\(LaTeXe|LaTeX|BibTeX|TeX)(?![A-Za-z])(?:\{\})?")
+_LOGO_TEXT = {"LaTeXe": "LaTeX2e", "LaTeX": "LaTeX", "BibTeX": "BibTeX", "TeX": "TeX"}
+_DIM = r"-?\s*(?:\d+\.?\d*|\.\d+)\s*(?:fil+|[a-z]{2})"
+_SPACING = re.compile(
+    r"\\[hv]skip\s*" + _DIM + r"(?:\s*(?:plus|minus)\s*" + _DIM + r")*(?:\s*\\relax(?![A-Za-z]))?"
+    r"|\\[hv]space\*?\s*\{[^{}]*\}|\\hfill(?![A-Za-z])|\\relax(?![A-Za-z])")
 _CMD_ARG_FALLBACK = re.compile(r"\\[a-zA-Z]+\*?")
 _CONTROL_SPACE = re.compile(r"\\\s")
 _DISPLAY_ENVS = "equation|align|gather|multline|eqnarray|displaymath"
@@ -22,7 +31,7 @@ _TEXT_WRAPPERS = re.compile(r"\\(?:texttt|mbox|hbox|textsf|textrm|textup|textnor
 _SPACE_BEFORE = re.compile(r"\s+([.,;:!?)\]])")
 _AMP = "\ue000"  # stands in for an escaped ampersand while alignment marks are removed
 EQUATION = "[equation]"
-TEXT_VERSION = "3"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
+TEXT_VERSION = "4"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
 _TEXT_MACRO = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\([A-Za-z]+)\}?\s*\{([^{}\\%\n]*)\}")
 _MACRO_USE = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])(?:\{\})?")
 
@@ -50,11 +59,13 @@ def text_macros(source: str) -> dict[str, str]:
 
 
 def to_plain(tex: str, macros: dict[str, str] | None = None) -> str:
-    """Plain text of a LaTeX fragment: display math becomes [equation], inline $...$ is kept verbatim.
+    """Plain text of a LaTeX fragment: display math becomes [equation], inline $...$ is kept verbatim,
+    a cross-reference becomes [ref] (\\citeauthor [author], \\citeyear [year]) and other citations vanish.
     `macros` (see text_macros) are written out, so a name defined as a shorthand does not vanish."""
     if macros:
         tex = _MACRO_USE.sub(lambda m: macros.get(m.group(1), m.group(0)), tex)
-    stripped = _REFS.sub("", tex).replace("~", " ").replace("\\&", _AMP)
+    tex = _LOGOS.sub(lambda m: _LOGO_TEXT[m.group(1)], _SPACING.sub(" ", tex))
+    stripped = _REFS.sub(lambda m: _REF_TEXT.get(m.group(1), ""), tex).replace("~", " ").replace("\\&", _AMP)
     stripped = _TEXT_WRAPPERS.sub("", _DISPLAY_MATH.sub(f" {EQUATION} ", stripped))
     try:
         out = LatexNodes2Text(math_mode="verbatim").latex_to_text(stripped)

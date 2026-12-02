@@ -6,7 +6,7 @@ def test_hash_ignores_whitespace():
 
 
 def test_to_plain():
-    assert to_plain(r"Kim et al.\ \cite{k} used $x^2$ in Section~\ref{s}.") == "Kim et al. used $x^2$ in Section."
+    assert to_plain(r"Kim et al.\ \cite{k} used $x^2$ in Section~\ref{s}.") == "Kim et al. used $x^2$ in Section [ref]."
     assert to_plain(r"a} \textbf{b") != ""  # damaged input must not raise
 
 
@@ -35,3 +35,11 @@ def test_author_text_macros_are_written_out():
     macros = text_macros(src)
     assert macros == {"pcc": "SeedSort"}
     assert to_plain(r"Here we present \pcc{}, a toolkit; \pcc treats \pccx as unknown.", macros) == "Here we present SeedSort, a toolkit; SeedSort treats as unknown."
+
+
+def test_refs_logos_and_spacing():
+    assert to_plain(r"See Fig.~\ref{f}, Eq.~(\eqref{e}) and p.~\pageref{p}.") == "See Fig. [ref], Eq. ([ref]) and p. [ref]."
+    assert to_plain(r"\citeauthor{k} (\citeyear{k}) showed it \citep[e.g.][p.~3]{k}.") == "[author] ([year]) showed it."
+    assert to_plain(r"Typeset with \LaTeX\ and \LaTeXe{}, \TeX{} and \BibTeX.") == "Typeset with LaTeX and LaTeX2e, TeX and BibTeX."
+    assert to_plain(r"3rd~ed.\hskip 1em plus 0.5em minus 0.4em\relax Harlow \hfill mds \vspace*{2pt}end") == \
+        "3rd ed. Harlow mds end"

@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Sequence
 
 from papergraph.sentences import DISPLAY_ENVS
+from papergraph.texlex import VERBATIM_ENVS
 from papergraph.store import slugify
 from papergraph.texitems import extract_refs
 from papergraph.texlex import brace_errors, line_of
@@ -27,12 +28,15 @@ _REPEAT = re.compile(r"\b(\w{3,})\s+\1\b", re.IGNORECASE)
 _BRACED = r"\{(?:[^{}]|\{[^{}]*\})*\}"
 _TRAIL_TODO = re.compile(r"\\(?:todo|TODO|footnote)\s*(?:\[[^\]]*\])?\s*" + _BRACED + r"\s*$")
 _LIST_ENVS = ("itemize", "enumerate", "description")
+_BREAK_ENVS = "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS) + list(_LIST_ENVS) + list(VERBATIM_ENVS))
 _TRAIL_DISPLAY = re.compile(
-    r"\\begin\s*\{(" + "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS) + list(_LIST_ENVS))
-    + r")\}.*\\end\s*\{\1\}\s*$"
+    r"\\begin\s*\{(" + _BREAK_ENVS + r")\}.*\\end\s*\{\1\}\s*$"
     r"|\\\[.*\\\]\s*$|\$\$.*\$\$\s*$",
     re.S,
 )
+_NEXT_DISPLAY = re.compile(r"\s*(?:\\begin\s*\{(?:" + _BREAK_ENVS + r")\}|\\\[|\$\$)")
+_TRAIL_INCLUDE = re.compile(r"\\(?:input|include|subfile)\s*\{[^{}]*\}\s*$|\\(?:sub)?import\*?\s*\{[^{}]*\}\s*\{[^{}]*\}\s*$")
+_SIGN_OFF_WORDS = 6
 _ENDS = ".?!:"
 
 
@@ -62,10 +66,11 @@ def _blank_cites(text: str) -> str:
 
 
 def _truncated(text: str) -> bool:
-    """Prose that just stops; a trailing display or list environment ends a paragraph legitimately."""
+    """Prose that just stops; a trailing display, list or verbatim environment or an include command
+    ends a paragraph legitimately."""
     text = text.rstrip()
     while True:
-        if _TRAIL_DISPLAY.search(text):
+        if _TRAIL_DISPLAY.search(text) or _TRAIL_INCLUDE.search(text):   # an included file continues it
             return False
         new = _TRAIL_TODO.sub("", text).rstrip()
         if new == text:
@@ -137,7 +142,9 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
                     idx, k = min(hits)
                     add("cite-key-outside-cite", "error", doc, line_of(lx, b.span.start + idx),
                         f"Citation key {k} appears outside a cite command", f"{bkey}|{k}")
-                if _truncated(text):
+                followed = _NEXT_DISPLAY.match(m, b.span.end, doc.body.end)   # "as follows" + a display
+                sign_off = "\\hfill" in text and count_words(text) < _SIGN_OFF_WORDS
+                if _truncated(text) and not followed and not sign_off:
                     add("para-truncated", "warn", doc, b.line_end, "Paragraph looks truncated", bkey)
                 if len(text) > OVERSIZE:
                     add("para-oversize", "warn", doc, b.line_end,
@@ -166,10 +173,11 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
         def skey(s) -> str:
             return f"{SECTION_KEY}{doc.file}:{s.span.start}"
 
+        labelled = any(s.label for s in doc.sections)   # a paper that labels no section is not asked to
         for si, s in enumerate(doc.sections):
             if s.starred:
                 continue
-            if s.label is None:
+            if s.label is None and labelled and s.level <= 3:
                 add("section-unlabelled", "info", doc, s.line, f"Section '{s.title}' has no label", skey(s))
             if (di, si) not in has_para and (di, si) not in kids:
                 add("section-empty", "warn", doc, s.line, f"Section '{s.title}' is empty", skey(s))
