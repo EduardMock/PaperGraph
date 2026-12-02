@@ -17,12 +17,19 @@ from papergraph.textnorm import count_words, text_hash, to_plain
 OVERSIZE = 3000
 MIN_KEY_LEN = 6
 
-_CITE_CMD = re.compile(r"\\cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{[^{}]*\}")
+_CITE_CMD = re.compile(
+    r"\\cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{[^{}]*\}"
+    r"|\\(?:url|path|nolinkurl)\s*\{[^{}]*\}"
+    r"|\\href\s*\{[^{}]*\}"
+)
 _LABEL = re.compile(r"\\label\s*\{([^{}\n]*)\}")
 _REPEAT = re.compile(r"\b(\w{3,})\s+\1\b", re.IGNORECASE)
-_TRAIL_TODO = re.compile(r"\\(?:todo|TODO)\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*$")
+_BRACED = r"\{(?:[^{}]|\{[^{}]*\})*\}"
+_TRAIL_TODO = re.compile(r"\\(?:todo|TODO|footnote)\s*(?:\[[^\]]*\])?\s*" + _BRACED + r"\s*$")
+_LIST_ENVS = ("itemize", "enumerate", "description")
 _TRAIL_DISPLAY = re.compile(
-    r"\\begin\s*\{(" + "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS)) + r")\}.*\\end\s*\{\1\}\s*$"
+    r"\\begin\s*\{(" + "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS) + list(_LIST_ENVS))
+    + r")\}.*\\end\s*\{\1\}\s*$"
     r"|\\\[.*\\\]\s*$|\$\$.*\$\$\s*$",
     re.S,
 )
@@ -48,13 +55,16 @@ def _blank_cites(text: str) -> str:
 
 
 def _truncated(text: str) -> bool:
+    """Prose that just stops; a trailing display or list environment ends a paragraph legitimately."""
     text = text.rstrip()
     while True:
+        if _TRAIL_DISPLAY.search(text):
+            return False
         new = _TRAIL_TODO.sub("", text).rstrip()
-        new = _TRAIL_DISPLAY.sub("", new).rstrip()
         if new == text:
             break
         text = new
+    text = text.rstrip(")]}'\" \t\n")
     return bool(text) and text[-1] not in _ENDS
 
 
@@ -91,7 +101,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str],
                 if hits:
                     idx, k = min(hits)
                     add("cite-key-outside-cite", "error", doc, line_of(lx, b.span.start + idx),
-                        f"Citation key {k} appears outside a cite command", k)
+                        f"Citation key {k} appears outside a cite command", f"{bkey}|{k}")
                 if _truncated(text):
                     add("para-truncated", "warn", doc, b.line_end, "Paragraph looks truncated", bkey)
                 if len(text) > OVERSIZE:

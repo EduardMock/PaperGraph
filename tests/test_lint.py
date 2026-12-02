@@ -49,3 +49,31 @@ def test_dismissed_stays_and_resolved(conn, mini_dir):
     record_findings(conn, 3, [])
     assert conn.execute("SELECT count(*) FROM findings WHERE status='open'").fetchone()[0] == 0
     assert conn.execute("SELECT status FROM findings WHERE fp=?", (fp0,)).fetchone()[0] == "dismissed"
+
+
+import pytest
+
+from papergraph.lint import lint_docs as _lint
+
+_NEG = [
+    "We use it \\cite{kim2020}.",
+    "We have\n\\begin{equation}\nx = 1\n\\end{equation}",
+    "We list:\n\\begin{itemize}\n\\item a\n\\end{itemize}",
+    "Text.\\footnote{Note.}",
+    "(see above.)",
+    "He said ``go.''",
+    "See \\url{http://x.org/smith2020/p}.",
+    "See \\href{http://x.org/smith2020}{the page}.",
+]
+
+
+@pytest.mark.parametrize("para", _NEG)
+def test_negative_damage_rules(para):
+    d = parse_tex("\\section{A}\\label{a}\n" + para + "\n", "m.tex")
+    bad = {"para-truncated", "cite-key-outside-cite"}
+    assert not [f for f in _lint([d], BIB | {"smith2020"}) if f.rule in bad]
+
+
+def test_glued_key_in_two_paragraphs_gives_two_findings():
+    d = parse_tex("\\section{A}\\label{a}\nWe saw simulkim2020}. Done.\n\nAnd again simulkim2020}. Done.\n", "m.tex")
+    assert sum(f.rule == "cite-key-outside-cite" for f in _lint([d], BIB)) == 2
