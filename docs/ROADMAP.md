@@ -42,6 +42,24 @@ The full design is in [DESIGN.md](DESIGN.md).
 - `references.bib` joined with the sentences that cite each key.
 - Optional, read-only: Zotero (item, abstract, highlights, notes, PDF) and the ZotPilot index (passages).
 
+## Future features
+
+Found by testing on public templates (IEEE, Elsevier, ACS, APS, ACM, a multi-file project); not built yet.
+The same tests drove the parser fixes that are in: `\input`/`\include`, any `.bib` file and `\bibitem`, verbatim
+masking, multi-line headings, more float types, EPS figures.
+
+- **Front matter as units:** title, authors, keywords, highlights, CCS concepts and `\thanks` as their own nodes.
+- **Journal environments:** `acknowledgement`, `suppinfo`, appendices marked as appendices, run-in `\paragraph`
+  headings shown inline.
+- **Floats placed mid-sentence:** keep the surrounding paragraph whole instead of splitting it at the float.
+- **Text after an `\input` in the main file** attached to the section the included file opened.
+- **Rare citation macros** (`\mciteSubRef`, cite keys with nested braces) recognised as citations.
+- **Lists and display math as units:** itemize/enumerate items and equations as their own nodes, with their labels.
+- **Paper metadata in the app:** the title and authors in the header; figure notes named by caption, not label.
+- **More sources:** non-Overleaf hosts (GitHub, GitLab, plain folders) through the same mirror; Markdown/Quarto papers.
+- **Per-user attribution:** who changed what, through Overleaf's history instead of git committers.
+- **Scheduled sync and notifications:** a built-in scheduler instead of cron, and a digest when findings change.
+
 ## Phase 8: Investigation tools (planned)
 
 - **Insights view:** results that never reach the conclusion or abstract, figures used once, overloaded or

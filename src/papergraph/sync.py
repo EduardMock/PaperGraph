@@ -15,7 +15,7 @@ from papergraph.config import Config, PaperConfig
 from papergraph.db import connect
 from papergraph.gitmirror import Mirror
 from papergraph.lint import bind_units, lint_docs, record_findings
-from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats, refresh_text
+from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats
 from papergraph.textnorm import TEXT_VERSION, to_plain
 from papergraph.texitems import bib_files, bib_items, parse_bib_keys
 from papergraph.texparse import parse_project
@@ -68,14 +68,14 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
         "WHERE u.kind='section' AND u.retired_snapshot IS NULL AND ss.word_target IS NOT NULL")}
     targets.update(paper.word_targets)
     findings = lint_docs(docs, bib_keys, targets)
-    applied = store and execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys or frozenset()), who, "system").status == "applied"
+    reparse = not store and _text_stale(conn)   # same commit, newer parser or text rules: re-parse it in place
+    applied = (store or reparse) and execute(conn, SyncSnapshot(commit, tuple(docs), bib_keys or frozenset(), reparse),
+                                             who, "system").status == "applied"
     snapshot_id = current_snapshot(conn)["id"]
     conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (BIB_KEY, json.dumps(bib)))
     conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (LINTED_KEY, str(snapshot_id)))
-    if not applied and _text_stale(conn):   # same paper, newer text rules: refresh the derived plain text
-        refresh_text(conn, docs)
     conn.execute("INSERT INTO meta(key, value) VALUES('text_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (TEXT_VERSION,))
     record_findings(conn, snapshot_id, bind_units(conn, findings))  # commits the meta rows with the findings
@@ -102,7 +102,7 @@ def _bibliography(docs, tree, read) -> tuple[frozenset[str] | None, dict]:
 
 def _text_stale(conn: sqlite3.Connection) -> bool:
     row = conn.execute("SELECT value FROM meta WHERE key='text_version'").fetchone()
-    return row is None or row[0] != TEXT_VERSION
+    return row is not None and row[0] != TEXT_VERSION   # no row yet: the first sync records it
 
 
 def _linted(conn: sqlite3.Connection, snap: sqlite3.Row) -> bool:

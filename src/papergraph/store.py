@@ -158,10 +158,14 @@ def _write(conn: sqlite3.Connection, table: str, cols: tuple[str, ...], snap: in
 
 def apply_snapshot(conn: sqlite3.Connection, seq: int, cmd: SyncSnapshot) -> SnapshotStats:
     c = cmd.commit
-    snap = conn.execute(
-        "INSERT INTO snapshots(sha, parent_sha, committed_at, committer, message, origin, synced_seq) "
-        "VALUES(?,?,?,?,?,?,?)",
-        (c.sha, c.parent, c.committed_at, c.committer, c.message, classify_origin(c), seq)).lastrowid
+    known = conn.execute("SELECT id FROM snapshots WHERE sha=?", (c.sha,)).fetchone()
+    if known is not None and cmd.reparse:   # re-parse a stored commit: keep its snapshot row
+        snap = known["id"]
+    else:
+        snap = conn.execute(
+            "INSERT INTO snapshots(sha, parent_sha, committed_at, committer, message, origin, synced_seq) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (c.sha, c.parent, c.committed_at, c.committer, c.message, classify_origin(c), seq)).lastrowid
 
     # Units: match per kind, group = file.
     cmd = replace(cmd, docs=tuple(with_parts(cmd.docs)))
@@ -187,7 +191,7 @@ def apply_snapshot(conn: sqlite3.Connection, seq: int, cmd: SyncSnapshot) -> Sna
     _write(conn, "units", _UNIT_COLS, snap,
            [(uid[u.key], u.row) for u in units if uid[u.key] in old_uids],
            [(uid[u.key], u.row) for u in units if uid[u.key] not in old_uids], uretired)
-    conn.executemany("INSERT INTO unit_history(unit_id, snapshot_id, text_hash, parent_id, ord) VALUES(?,?,?,?,?)",
+    conn.executemany("INSERT OR REPLACE INTO unit_history(unit_id, snapshot_id, text_hash, parent_id, ord) VALUES(?,?,?,?,?)",
                      [(uid[u.key], snap, u.row["text_hash"], u.row["parent_id"], u.row["ord"]) for u in units])
     unit_ord = {uid[u.key]: (u.row["file"], u.row["ord"]) for u in units}
 

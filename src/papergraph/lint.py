@@ -59,6 +59,9 @@ BLOCK_KEY = "block@"
 SECTION_KEY = "section@"
 
 
+# Labels that packages define, not the author: lastpage (LastPage), totpages (TotPages).
+_PACKAGE_LABELS = frozenset({"LastPage", "TotPages", "VeryLastPage"})
+
 def fingerprint(f: Finding) -> str:
     return hashlib.sha256(f"{f.rule}|{f.file}|{f.key}".encode("utf-8")).hexdigest()[:12]
 
@@ -163,7 +166,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
         for r in extract_refs(doc):
             if r.kind == "cite" and bib_keys is not None and r.target not in bib_keys:
                 add("cite-unknown-key", "error", doc, r.line, f"Unknown citation key {r.target}", r.target)
-            elif r.kind == "ref" and r.target not in all_labels:
+            elif r.kind == "ref" and r.target not in all_labels and r.target not in _PACKAGE_LABELS:
                 add("ref-unknown-label", "error", doc, r.line, f"Unknown label {r.target}", r.target)
 
         for lm in _LABEL.finditer(m, doc.body.start, doc.body.end):

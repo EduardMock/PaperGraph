@@ -132,23 +132,6 @@ def test_edit_between_ingest_and_write_survives_sync(cfg, repos, mini_dir, monke
     assert r.write.skipped == [] and "groups related frames" in p.read_text() and p.read_text().endswith("saved during sync\n")
 
 
-def test_stored_text_is_refreshed_when_text_rules_change(cfg):
-    from papergraph.db import connect
-    sync_paper(cfg, "MINI")
-    conn = connect(cfg.db_path("MINI"))
-    conn.execute("UPDATE units SET text_plain='stale' WHERE kind='paragraph'")
-    conn.execute("UPDATE sentences SET text_plain='stale'")
-    conn.execute("UPDATE meta SET value='0' WHERE key='text_version'")
-    conn.commit()
-    ids = [r[0] for r in conn.execute("SELECT id FROM sentences ORDER BY id")]
-    r = sync_paper(cfg, "MINI")
-    assert not r.changed
-    assert conn.execute("SELECT count(*) FROM units WHERE text_plain='stale'").fetchone()[0] == 0
-    assert conn.execute("SELECT count(*) FROM sentences WHERE text_plain='stale'").fetchone()[0] == 0
-    assert [r[0] for r in conn.execute("SELECT id FROM sentences ORDER BY id")] == ids
-    conn.close()
-
-
 def test_multi_file_paper_end_to_end(cfg, repos):
     from papergraph.gitmirror import Mirror
     from papergraph.invariants import check_invariants
@@ -179,3 +162,23 @@ def test_multi_file_paper_end_to_end(cfg, repos):
     assert sync_paper(cfg, "MINI").changed
     assert db.execute("SELECT count(*) FROM units WHERE kind='paragraph' AND retired_snapshot IS NULL "
                       "AND text_plain LIKE '%now edited%'").fetchone()[0] == 1
+
+
+def test_newer_parser_reparses_the_same_commit(cfg):
+    """When the parser or text rules change, the stored commit is parsed again in place: ids stay,
+    hashes and offsets follow the new parser, and check stays clean."""
+    from papergraph.db import connect
+    from papergraph.cli import main
+    sync_paper(cfg, "MINI")
+    conn = connect(cfg.db_path("MINI"))
+    ids = sorted(r[0] for r in conn.execute("SELECT id FROM sentences WHERE retired_snapshot IS NULL"))
+    conn.execute("UPDATE sentences SET text_hash='stale'")          # hashes from an older parser
+    conn.execute("UPDATE meta SET value='0' WHERE key='text_version'")
+    conn.commit()
+    r = sync_paper(cfg, "MINI")
+    assert r.changed and conn.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+    assert sorted(r[0] for r in conn.execute("SELECT id FROM sentences WHERE retired_snapshot IS NULL")) == ids
+    assert conn.execute("SELECT count(*) FROM sentences WHERE text_hash='stale'").fetchone()[0] == 0
+    conn.close()
+    assert main(["--config", str(cfg.root / "config.toml"), "check", "MINI"]) == 0
+    assert not sync_paper(cfg, "MINI").changed

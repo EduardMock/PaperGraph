@@ -138,3 +138,8 @@ def test_cite_variants_env_ends_and_repeats_around_cites():
                                                                         "kim2020", "fisher1936"]
     rules = {f.rule for f in lint_docs([d], BIB)}
     assert not rules & {"cite-key-outside-cite", "word-repeated", "para-truncated"}
+
+
+def test_package_labels_are_known():
+    d = parse_tex("\\section{A}\\label{a}\nPage 1 of \\pageref{LastPage} here.\n", "m.tex")
+    assert not [f for f in lint_docs([d], BIB) if f.rule == "ref-unknown-label"]

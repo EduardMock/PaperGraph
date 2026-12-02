@@ -33,7 +33,7 @@ _TEXT_WRAPPERS = re.compile(r"\\(?:texttt|mbox|hbox|textsf|textrm|textup|textnor
 _SPACE_BEFORE = re.compile(r"\s+([.,;:!?)\]])")
 _AMP = "\ue000"  # stands in for an escaped ampersand while alignment marks are removed
 EQUATION = "[equation]"
-TEXT_VERSION = "4"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
+TEXT_VERSION = "5"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
 _TEXT_MACRO = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\([A-Za-z]+)\}?\s*\{([^{}\\%\n]*)\}")
 _MACRO_USE = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])(?:\{\})?")
 
