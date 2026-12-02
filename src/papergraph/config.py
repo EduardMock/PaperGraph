@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+MODES = ("observe", "suggest", "live")
+
+
+@dataclass(frozen=True)
+class PaperConfig:
+    key: str
+    overleaf_id: str
+    branch: str
+    main: str
+    si: str | None
+    source_clone: Path
+    abstract_macro: str | None
+    default_mode: str
+    word_targets: dict[str, int]
+    section_modes: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Config:
+    root: Path
+    state_dir: Path
+    vaults_root: Path
+    papers: dict[str, PaperConfig]
+
+    def db_path(self, key: str) -> Path:
+        return self.state_dir / f"{key}.sqlite"
+
+    def mirror_path(self, key: str) -> Path:
+        return self.state_dir / "clones" / f"{self.papers[key].overleaf_id}.git"
+
+    def vault_path(self, key: str) -> Path:
+        return self.vaults_root / f"PaperGraph-{key}"
+
+    def vault_git_path(self, key: str) -> Path:
+        return self.state_dir / "vault-git" / f"{key}.git"
+
+    def lock_path(self, key: str) -> Path:
+        return self.state_dir / f"{key}.lock"
+
+
+def _check_mode(mode: str, where: str) -> str:
+    if mode not in MODES:
+        raise ValueError(f"{where}: unknown mode {mode!r}, expected one of {'|'.join(MODES)}")
+    return mode
+
+
+def load_config(path: Path) -> Config:
+    path = Path(path)
+    with path.open("rb") as fh:
+        data = tomllib.load(fh)
+    root = path.parent
+    papers: dict[str, PaperConfig] = {}
+    for p in data.get("paper", []):
+        key = p["key"]
+        section_modes = {str(k): _check_mode(v, f"paper {key} section {k}")
+                         for k, v in (p.get("section_modes") or {}).items()}
+        papers[key] = PaperConfig(
+            key=key,
+            overleaf_id=p["overleaf_id"],
+            branch=p.get("branch", "main"),
+            main=p.get("main", "main.tex"),
+            si=p.get("si"),
+            source_clone=Path(p["source_clone"]),
+            abstract_macro=p.get("abstract_macro"),
+            default_mode=_check_mode(p.get("default_mode", "observe"), f"paper {key} default_mode"),
+            word_targets={str(k): int(v) for k, v in (p.get("word_targets") or {}).items()},
+            section_modes=section_modes,
+        )
+    return Config(
+        root=root,
+        state_dir=root / data.get("state_dir", "state"),
+        vaults_root=Path(data["vaults_root"]),
+        papers=papers,
+    )
