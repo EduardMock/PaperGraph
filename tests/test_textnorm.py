@@ -6,7 +6,7 @@ def test_hash_ignores_whitespace():
 
 
 def test_to_plain():
-    assert to_plain(r"Kim et al.\ \cite{k} used $x^2$ in Section~\ref{s}.") == "Kim et al. used $x^2$ in Section ."
+    assert to_plain(r"Kim et al.\ \cite{k} used $x^2$ in Section~\ref{s}.") == "Kim et al. used $x^2$ in Section."
     assert to_plain(r"a} \textbf{b") != ""  # damaged input must not raise
 
 

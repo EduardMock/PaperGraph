@@ -18,8 +18,9 @@ from papergraph.store import SnapshotStats, current_snapshot, current_units, las
 from papergraph.textnorm import TEXT_VERSION
 from papergraph.texitems import parse_bib_keys
 from papergraph.texparse import parse_tex
-from papergraph.vault.render import render_vault
-from papergraph.vault.writer import WriteReport, apply_user_edits, commit_vault, write_vault
+from papergraph.vault.render import NOTE_KINDS, render_vault
+from papergraph.vaultview import save_own_note
+from papergraph.vault.writer import WriteReport, apply_user_edits, commit_vault, ensure_obsidian_config, write_vault
 
 BIB_FILE = "references.bib"
 LINTED_KEY = "linted_snapshot"
@@ -142,6 +143,7 @@ def _sync_locked(cfg: Config, paper: PaperConfig, force: bool, fetch: bool) -> S
             changed = stats is not None
             _apply_settings(conn, paper, who)
             write = write_vault(conn, vault, render_vault(conn, paper), main=paper.main)
+            ensure_obsidian_config(vault)
             commit_vault(vault, cfg.vault_git_path(key), f"papergraph: {key}: {sha}")
             findings_open = conn.execute("SELECT count(*) FROM findings WHERE status='open'").fetchone()[0]
         except BaseException:
@@ -189,6 +191,19 @@ def web_command(cfg: Config, key: str, cmd: object, wait: float = 20.0) -> tuple
     return res.status, res.reason
 
 
+def save_own(cfg: Config, key: str, path: str, content: str, base_sha: str | None) -> tuple[str, str | None]:
+    """Create or replace one of the user's own notes under notes/ and commit the vault, under the sync lock."""
+    lock = cfg.lock_path(key)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        vault = cfg.vault_path(key)
+        status, reason = save_own_note(vault, path, content, base_sha)
+        if status == "applied":
+            commit_vault(vault, cfg.vault_git_path(key), f"papergraph: {key}: note {path}")
+    return status, reason
+
+
 def edit_note(cfg: Config, key: str, owner_id: str, body: str, base_hash: str | None) -> tuple[str, str | None]:
     """Store a note typed in the viewer; notes belong to the units that have a vault note."""
     conn = connect(cfg.db_path(key))
@@ -196,8 +211,8 @@ def edit_note(cfg: Config, key: str, owner_id: str, body: str, base_hash: str | 
         unit = conn.execute("SELECT kind FROM units WHERE id = ?", (owner_id,)).fetchone()
     finally:
         conn.close()
-    if unit is None or unit["kind"] not in ("section", "figure", "table"):
-        raise ValueError(f"notes belong to sections, figures and tables; {owner_id!r} is none of these")
+    if unit is None or unit["kind"] not in NOTE_KINDS:
+        raise ValueError(f"{owner_id!r} is not a section, paragraph, figure or table")
     return web_command(cfg, key, SetNote(owner_id, body.strip(), base_hash))
 
 

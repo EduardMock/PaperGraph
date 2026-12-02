@@ -167,7 +167,7 @@ def _main(a: argparse.Namespace) -> int:
         return serve(path, cfg.papers[a.key], a.host, a.port, Mirror(cfg.mirror_path(a.key)),
                      cfg.state_dir / "cache" / "preview", cfg.vault_path(a.key).name,
                      None if a.read_only else web_actions(cfg, a.key),
-                     Library(cfg.zotero_dir, cfg.zotpilot_chroma))
+                     Library(cfg.zotero_dir, cfg.zotpilot_chroma, cfg.zotero_attachments), cfg.vault_path(a.key))
     conn = connect(cfg.db_path(a.key))
     try:
         return _QUERIES[a.command](conn, a)

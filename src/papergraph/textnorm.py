@@ -19,9 +19,10 @@ _INLINE_MATH = re.compile(r"(\$[^$]+\$)")
 _LEFTOVER = re.compile(r"\\\\|\\[A-Za-z@]+\*?|\\.|[&{}]")
 # pylatexenc drops the argument of these; they only style or box their text
 _TEXT_WRAPPERS = re.compile(r"\\(?:texttt|mbox|hbox|textsf|textrm|textup|textnormal|textmd)\s*(?=\{)")
+_SPACE_BEFORE = re.compile(r"\s+([.,;:!?)\]])")
 _AMP = "\ue000"  # stands in for an escaped ampersand while alignment marks are removed
 EQUATION = "[equation]"
-TEXT_VERSION = "2"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
+TEXT_VERSION = "3"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
 _TEXT_MACRO = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\([A-Za-z]+)\}?\s*\{([^{}\\%\n]*)\}")
 _MACRO_USE = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])(?:\{\})?")
 
@@ -59,7 +60,8 @@ def to_plain(tex: str, macros: dict[str, str] | None = None) -> str:
         out = LatexNodes2Text(math_mode="verbatim").latex_to_text(stripped)
     except Exception:
         out = _CMD_ARG_FALLBACK.sub("", _CONTROL_SPACE.sub(" ", stripped))
-    return normalize(_clean(out).replace(_AMP, "&"))
+    # a removed \cite or \ref leaves its space behind: "frames ." -> "frames."
+    return _SPACE_BEFORE.sub(r"\1", normalize(_clean(out).replace(_AMP, "&")))
 
 
 def count_words(tex: str, macros: dict[str, str] | None = None) -> int:

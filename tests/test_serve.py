@@ -138,7 +138,7 @@ def test_note_saved_through_page_reaches_vault(cfg):
         assert "typed in obsidian" in note_file.read_text() and "third" in note_file.read_text()
         sync_paper(cfg, "MINI")                                 # a later sync must not undo the page edit
         assert "typed in obsidian" in note_file.read_text() and "third" in note_file.read_text()
-        for bad, code in (({"id": para["id"], "body": "x"}, 400), ({"id": "nope", "body": "x"}, 400), ({"id": 1}, 400)):
+        for bad, code in (({"id": "nope", "body": "x"}, 400), ({"id": 1}, 400)):
             try:
                 post(bad); raise AssertionError("expected an error")
             except urllib.error.HTTPError as e:
@@ -161,8 +161,15 @@ def test_note_saved_through_page_reaches_vault(cfg):
         assert post({"id": para["id"], "flag": None}, route="flag")["status"] == "applied"
         g = json.loads(urllib.request.urlopen(base + "/api/graph").read())
         assert g["links"] == [] and all(n["flag"] is None for n in g["nodes"])
+        # every graph node has a note: a paragraph note carries the flag as a tag and the link
+        pnote = cfg.vault_path("MINI") / para["path"]
+        assert para["path"] == f"paragraphs/{para['id']}.md" and "type: paper-paragraph" in pnote.read_text()
+        post({"id": para["id"], "flag": "weak"}, route="flag"); post({"src": para["id"], "dst": sec["id"], "label": "why"}, route="link")
+        assert "flag/weak" in pnote.read_text() and "[[sections/sec-methods|Methods]] · why" in pnote.read_text()
+        assert post({"id": para["id"], "body": "my thought", "base_hash": None}) == {"status": "applied", "reason": None}
+        assert pnote.read_text().rstrip().endswith("my thought")
         conn = connect(cfg.db_path("MINI"))
-        assert conn.execute("SELECT count(*) FROM events WHERE surface='web'").fetchone()[0] == 9
+        assert conn.execute("SELECT count(*) FROM events WHERE surface='web'").fetchone()[0] == 12
         conn.close()
         # references: bib entries joined with where they are cited
         refs = json.loads(urllib.request.urlopen(base + "/api/refs").read())["refs"]
@@ -210,3 +217,15 @@ def test_parse_bib_and_authors():
     assert set(bib) == {"a1", "b2"} and bib["a1"]["title"] == "GROMACS: High speed" and bib["a1"]["year"] == "2015"
     assert bib["a1"]["doi"] == "10.1/x_y" and short_authors(bib["a1"]["author"]) == "Abraham et al."
     assert short_authors(bib["b2"]["author"]) == "Lee" and short_authors("") == ""
+
+
+def test_stored_plain_text_is_not_converted_twice(conn):
+    """A % in stored plain text is a percent sign, not the start of a LaTeX comment."""
+    from papergraph.config import PaperConfig
+    from pathlib import Path
+    from papergraph.serve import unit_data
+    from helpers import snap
+    snap(conn, "\\section{A}\\label{a}\nIt puts 94\\% of them right. The rest is noise.\n", "a1")
+    paper = PaperConfig("X", "x", "main", "main.tex", None, Path("/nonexistent"), None, "observe", {}, {})
+    para = current_units(conn, "paragraph")[0]
+    assert unit_data(conn, paper, para["id"])["text"] == "It puts 94% of them right. The rest is noise."

@@ -73,3 +73,12 @@ def test_display_only_chunk_is_not_a_block():
 def test_label_after_blank_line_is_not_section_label():
     d = parse_tex(_wrap("\\section{A}\n\n\\label{x}\nText.\n"), "x.tex")
     assert d.sections[0].label is None and "x" in d.labels
+
+
+def test_abstract_environment_without_macro():
+    src = "\\begin{document}\n\\begin{abstract}\nWe sort seeds. It works.\n\\end{abstract}\n\\section{A}\nText.\n\\end{document}\n"
+    d = parse_tex(src, "m.tex")
+    ab = [b for b in d.blocks if b.kind == "abstract"]
+    assert len(ab) == 1 and len(ab[0].sentences) == 2 and ab[0].span.end < d.sections[0].span.start
+    empty = parse_tex(src.replace("We sort seeds. It works.", "% to be written"), "m.tex")
+    assert [len(b.sentences) for b in empty.blocks if b.kind == "abstract"] == [0]

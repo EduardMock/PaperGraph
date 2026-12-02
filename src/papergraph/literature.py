@@ -2,8 +2,10 @@
 index. Everything is read-only; a missing database only means less detail."""
 from __future__ import annotations
 
+import html
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 from papergraph.textnorm import to_plain
@@ -66,7 +68,10 @@ def short_authors(author: str) -> str:
 class Library:
     """Zotero items by citation key, and text passages of indexed PDFs."""
 
-    def __init__(self, zotero_dir: Path | None = None, chroma: Path | None = None):
+    def __init__(self, zotero_dir: Path | None = None, chroma: Path | None = None,
+                 attachments: Path | None = None):
+        self.zotero_dir = Path(zotero_dir) if zotero_dir else None
+        self.attachments = Path(attachments) if attachments else None   # base of linked files
         self.zotero = Path(zotero_dir) / "zotero.sqlite" if zotero_dir else None
         self.bbt = Path(zotero_dir) / "better-bibtex.sqlite" if zotero_dir else None
         self.chroma = Path(chroma) / "chroma.sqlite3" if chroma else None
@@ -168,3 +173,121 @@ class Library:
             scored.append({"page": r["page"], "text": ("…" if start else "") + text + "…", "hits": hits, "score": len(hits)})
         scored.sort(key=lambda x: -x["score"])
         return scored[:limit]
+
+    # ---------------------------------------------------------------- one item in full
+
+    def _citation_keys(self, z: sqlite3.Connection) -> dict[int, str]:
+        keys = {r["id"]: r["ck"] for r in z.execute(
+            "SELECT d.itemID AS id, v.value AS ck FROM itemData d JOIN itemDataValues v ON v.valueID=d.valueID "
+            "JOIN fields f ON f.fieldID=d.fieldID WHERE f.fieldName='citationKey'")}
+        b = self._open(self.bbt)
+        if b is not None:
+            try:
+                for r in b.execute("SELECT itemID, citationKey FROM citationkey"):
+                    keys.setdefault(r["itemID"], r["citationKey"])
+            except sqlite3.Error:
+                pass
+            finally:
+                b.close()
+        return keys
+
+    def item(self, key: str) -> dict | None:
+        """Everything about one item: fields, abstract, notes, the user's PDF annotations, attachments."""
+        z = self._open(self.zotero)
+        if z is None:
+            return None
+        try:
+            it = z.execute("SELECT i.itemID, i.key, i.libraryID, t.typeName FROM items i JOIN itemTypes t "
+                           "ON t.itemTypeID=i.itemTypeID WHERE i.key=?", (key,)).fetchone()
+            if it is None:
+                return None
+            item_id = it["itemID"]
+            groups = {r["libraryID"]: r["groupID"] for r in z.execute("SELECT libraryID, groupID FROM groups")}
+            base = f"groups/{groups[it['libraryID']]}" if it["libraryID"] in groups else "library"
+            fields = {r["fieldName"]: r["value"] for r in z.execute(
+                "SELECT f.fieldName, v.value FROM itemData d JOIN itemDataValues v ON v.valueID=d.valueID "
+                "JOIN fields f ON f.fieldID=d.fieldID WHERE d.itemID=?", (item_id,))}
+            creators = [" ".join(x for x in (r["firstName"], r["lastName"]) if x) for r in z.execute(
+                "SELECT c.firstName, c.lastName FROM itemCreators ic JOIN creators c ON c.creatorID=ic.creatorID "
+                "WHERE ic.itemID=? ORDER BY ic.orderIndex", (item_id,))]
+            atts = []
+            for a in z.execute("SELECT i.key, a.itemID, a.contentType, a.path, a.linkMode FROM itemAttachments a "
+                               "JOIN items i ON i.itemID=a.itemID WHERE a.parentItemID=? "
+                               "AND a.itemID NOT IN (SELECT itemID FROM deletedItems)", (item_id,)):
+                name = (a["path"] or "").split(":", 1)[-1]
+                atts.append({"key": a["key"], "id": a["itemID"], "name": name, "type": a["contentType"] or "",
+                             "available": self._file(a["key"], a["path"], a["linkMode"]) is not None,
+                             "uri": f"zotero://open-pdf/{base}/items/{a['key']}" if a["contentType"] == "application/pdf" else None})
+            notes = [_untag(r["note"]) for r in z.execute(
+                "SELECT note FROM itemNotes WHERE parentItemID=? AND itemID NOT IN (SELECT itemID FROM deletedItems)", (item_id,))]
+            annotations = []
+            if atts:
+                marks = ",".join("?" * len(atts))
+                for r in z.execute(
+                        f"SELECT text, comment, color, pageLabel FROM itemAnnotations WHERE parentItemID IN ({marks}) "
+                        "AND itemID NOT IN (SELECT itemID FROM deletedItems) ORDER BY parentItemID, sortIndex",
+                        [a["id"] for a in atts]):
+                    if r["text"] or r["comment"]:
+                        annotations.append({"text": r["text"] or "", "comment": r["comment"] or "",
+                                            "color": r["color"] or "", "page": r["pageLabel"] or ""})
+            ck = self._citation_keys(z).get(item_id, "")
+            for a in atts:
+                del a["id"]
+            return {"key": key, "type": it["typeName"], "citekey": ck, "title": fields.get("title", ""),
+                    "creators": creators, "abstract": fields.get("abstractNote", ""),
+                    "fields": {k: v for k, v in fields.items() if k not in ("title", "abstractNote", "citationKey") and v},
+                    "tags": [r["name"] for r in z.execute(
+                        "SELECT t.name FROM itemTags it JOIN tags t ON t.tagID=it.tagID WHERE it.itemID=? ORDER BY t.name", (item_id,))],
+                    "notes": [n for n in notes if n], "annotations": annotations, "attachments": atts,
+                    "uri": f"zotero://select/{base}/items/{key}", "indexed": bool(ck) and ck in self.indexed()}
+        except sqlite3.Error:
+            return None
+        finally:
+            z.close()
+
+    def _file(self, att_key: str, path: str | None, link_mode: int | None) -> Path | None:
+        """The attachment's file on this machine, only inside the Zotero folders."""
+        if not path:
+            return None
+        if path.startswith("attachments:") and self.attachments is not None:
+            root, rel = self.attachments, path.split(":", 1)[1]
+        elif path.startswith("storage:") and self.zotero_dir is not None:
+            root, rel = self.zotero_dir / "storage" / att_key, path.split(":", 1)[1]
+        else:
+            return None
+        for form in ("NFC", "NFD"):       # the same name can be stored in either Unicode form
+            cand = (root / unicodedata.normalize(form, rel))
+            try:
+                real = cand.resolve()
+                real.relative_to(root.resolve())
+            except (OSError, ValueError):
+                continue
+            if real.is_file():
+                return real
+        return None
+
+    def attachment_file(self, att_key: str) -> tuple[Path, str] | None:
+        """(file, content type) of an attachment by its Zotero key, when the file is on this machine."""
+        z = self._open(self.zotero)
+        if z is None:
+            return None
+        try:
+            a = z.execute("SELECT a.path, a.linkMode, a.contentType FROM itemAttachments a JOIN items i "
+                          "ON i.itemID=a.itemID WHERE i.key=?", (att_key,)).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            z.close()
+        if a is None:
+            return None
+        f = self._file(att_key, a["path"], a["linkMode"])
+        return (f, a["contentType"] or "application/octet-stream") if f is not None else None
+
+
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _untag(note: str | None) -> str:
+    """Plain text of a Zotero note (stored as HTML)."""
+    text = re.sub(r"</(p|div|h\d|li)>|<br\s*/?>", "\n", note or "", flags=re.I)
+    return re.sub(r"\n{3,}", "\n\n", html.unescape(_TAG.sub("", text))).strip()

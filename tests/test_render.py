@@ -85,7 +85,7 @@ def test_frontmatter_and_links(synced, paper):
     files = render_vault(synced, paper)
     pep = files["sections/sec-pep.md"]
     assert pep.startswith("---\ntype: paper-section\npaper: MINI\nid: ")
-    assert 'label: "sec:pep"\nstatus: active\nwords: 12\nword_target:\nmode: observe\n' \
+    assert 'label: "sec:pep"\nstatus: active\nwords: 12\nword_target:\nmode: observe\nflag:\n' \
            "tags: [papergraph/section]\ngenerated: true\n---\n" in pep
     assert "[[figures/fig-pep|Figure fig:pep]]" in pep and "[[sections/sec-results|Results]]" in pep
     assert "[[sections/sec-pep|Peptides]]" in files["figures/fig-pep.md"]
