@@ -82,3 +82,24 @@ def test_insert_above_and_move_paragraph_rebinds_offsets(conn, mini_dir):
     unit = conn.execute("SELECT * FROM units WHERE id=?", (para["id"],)).fetchone()
     assert unit["retired_snapshot"] is None and unit["parent_id"] == secs["sec-methods"]
     assert unit["start_off"] == t2.index(moved)
+
+
+def test_multi_file_snapshot(conn):
+    from papergraph.commands import SyncSnapshot, execute
+    from papergraph.gitmirror import CommitInfo
+    from test_texparse import _project
+    docs = _project()
+    execute(conn, SyncSnapshot(CommitInfo("m1", None, "a", "node", "2026-12-02T10:00:00Z", "x"), tuple(docs),
+                               frozenset()), "system", "system")
+    secs = {u["title"]: u for u in current_units(conn, "section")}
+    assert secs["Deep"]["parent_id"] == secs["Introduction"]["id"] and secs["Deep"]["file"] == "sec/deep.tex"
+    assert secs["Details"]["parent_id"] == secs["Methods"]["id"]
+    rows = conn.execute("SELECT kind, file, title, parent_id, words FROM units WHERE retired_snapshot IS NULL ORDER BY ord").fetchall()
+    order = [r["title"] for r in rows if r["kind"] == "section"]
+    assert order == ["Introduction", "Deep", "Methods", "Details"]       # reading order across files
+    orphan = next(r for r in rows if r["kind"] == "paragraph" and r["file"] == "sec/details.tex"
+                  and r["parent_id"] == secs["Methods"]["id"])
+    assert orphan["words"] == 4 and secs["Introduction"]["words"] == 11   # own text + heading-less text of deep
+    assert conn.execute("SELECT resolved FROM refs WHERE target='sec:d'").fetchone()[0] == 1   # across files
+    parts = json.loads(conn.execute("SELECT value FROM meta WHERE key='docs'").fetchone()[0])
+    assert [p["file"] for p in parts] == [d.file for d in docs] and {p["part"] for p in parts} == {"main"}

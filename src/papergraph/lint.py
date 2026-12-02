@@ -11,7 +11,7 @@ from papergraph.sentences import DISPLAY_ENVS
 from papergraph.store import slugify
 from papergraph.texitems import extract_refs
 from papergraph.texlex import brace_errors, line_of
-from papergraph.texparse import ParsedDoc
+from papergraph.texparse import ParsedDoc, block_section, section_parent, with_parts
 from papergraph.textnorm import count_words, text_macros, to_plain
 
 OVERSIZE = 3000
@@ -92,8 +92,35 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
     long_keys = sorted(k for k in bib_keys or () if len(k) >= MIN_KEY_LEN)
     ref_targets = {r.target for d in docs for r in extract_refs(d) if r.kind == "ref"}
     label_files: dict[str, int] = {}
+    docs = with_parts(docs)
+    # Structure across files: a section of an included file can be the child of a section elsewhere.
+    has_para: set[tuple[int, int]] = set()
+    kids: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    own_words: dict[tuple[int, int], int] = {}
+    macros: dict[str, str] = {}
+    for d in docs:
+        for k, v in text_macros(d.lex.source).items():
+            macros.setdefault(k, v)
+    for di, d in enumerate(docs):
+        for b in d.blocks:
+            sec = block_section(docs, di, b.section)
+            if sec is not None and b.kind == "paragraph":
+                has_para.add(sec)
+            if sec is not None and word_targets and b.kind in ("paragraph", "abstract"):
+                own_words[sec] = own_words.get(sec, 0) + count_words(d.lex.masked[b.span.start:b.span.end], macros)
+        for si in range(len(d.sections)):
+            parent = section_parent(docs, di, si)
+            if parent is not None:
+                kids.setdefault(parent, []).append((di, si))
+
+    def total_words(ref: tuple[int, int]) -> int:
+        return own_words.get(ref, 0) + sum(total_words(k) for k in kids.get(ref, []))
 
     for di, doc in enumerate(docs):
+        for inc in doc.includes:
+            if not inc.found:
+                add("input-missing", "warn", doc, inc.line, f"Included file {inc.target} not found",
+                    f"{inc.command}|{inc.target}")
         lx = doc.lex
         m = lx.masked
         for b in doc.blocks:
@@ -144,28 +171,18 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
                 continue
             if s.label is None:
                 add("section-unlabelled", "info", doc, s.line, f"Section '{s.title}' has no label", skey(s))
-            has_para = any(b.kind == "paragraph" and b.section == si for b in doc.blocks)
-            has_sub = any(o.parent == si for o in doc.sections)
-            if not has_para and not has_sub:
+            if (di, si) not in has_para and (di, si) not in kids:
                 add("section-empty", "warn", doc, s.line, f"Section '{s.title}' is empty", skey(s))
 
         if word_targets:
-            own = [0] * len(doc.sections)
-            for b in doc.blocks:
-                if b.section is not None and b.kind in ("paragraph", "abstract"):
-                    own[b.section] += count_words(m[b.span.start:b.span.end], text_macros(doc.lex.source))
-            total = own[:]  # subtree totals: parents come before their subsections
-            for si in reversed(range(len(doc.sections))):
-                parent = doc.sections[si].parent
-                if parent is not None:
-                    total[parent] += total[si]
             for si, s in enumerate(doc.sections):
                 target = word_targets.get(slugify(s.label, s.title))
-                if target is not None and total[si] > target:
-                    add("word-budget", "info", doc, s.line, f"Section has {total[si]} words, target {target}",
+                total = total_words((di, si)) if target is not None else 0
+                if target is not None and total > target:
+                    add("word-budget", "info", doc, s.line, f"Section has {total} words, target {target}",
                         skey(s))
 
-        if di == 0:
+        if doc.part == "main":
             for fl in doc.floats:
                 if fl.label and fl.label not in ref_targets:
                     add("float-unreferenced", "warn", doc, fl.line, f"{fl.kind} {fl.label} is never referenced",

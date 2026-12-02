@@ -1,7 +1,7 @@
 """Vault render: a pure projection of the SQLite state to Obsidian notes.
 
 No clock, no filesystem: the same database always renders the same files. Lists are ordered by
-stored order columns (main file first, then units.ord, then id).
+stored order columns (main part first, then units.ord, which is reading order, then id).
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import PurePosixPath
 
 from papergraph.config import PaperConfig
-from papergraph.store import current_snapshot
+from papergraph.store import current_snapshot, doc_parts
 from papergraph.textnorm import to_plain
 
 NOTES_HEADING = "## Notes"
@@ -101,8 +101,19 @@ def _with_notes(lines: list[str], body: str | None) -> str:
     return out + (body + "\n" if body else "")
 
 
+def file_prefix(file: str) -> str:
+    """Note-name prefix of a file other than main: its path without suffix, folders joined by '-'
+    (SI.tex -> SI, sections/intro.tex -> sections-intro), so nested files never collide."""
+    return "-".join(PurePosixPath(file).with_suffix("").parts)
+
+
+def order_key(parts: dict[str, str], main: str):
+    """Sort key of unit rows: main part first, then reading order."""
+    return lambda r: ((parts.get(r["file"]) or ("main" if r["file"] == main else "si")) != "main", r["ord"], r["id"])
+
+
 def note_path(unit: sqlite3.Row, main: str) -> str | None:
-    """Vault path of a section or float note; units outside the main file are prefixed with the file stem."""
+    """Vault path of a section or float note; units outside the main file are prefixed with file_prefix."""
     if unit["kind"] == "section":
         folder = "sections"
     elif unit["kind"] in _FLOAT_KINDS:
@@ -113,7 +124,7 @@ def note_path(unit: sqlite3.Row, main: str) -> str | None:
         return None
     if not unit["slug"]:
         return None
-    prefix = "" if unit["file"] == main else PurePosixPath(unit["file"]).stem + "-"
+    prefix = "" if unit["file"] == main else file_prefix(unit["file"]) + "-"
     return f"{folder}/{prefix}{unit['slug']}.md"
 
 
@@ -149,8 +160,10 @@ class _View:
         self.paper = paper
         self.notes = {r["owner_id"]: r["body"] for r in conn.execute("SELECT owner_id, body FROM notes")}
         self.settings = {r["section_id"]: r for r in conn.execute("SELECT * FROM section_settings")}
+        self.parts = doc_parts(conn)
+        self.order = order_key(self.parts, paper.main)
         rows = conn.execute("SELECT * FROM units").fetchall()
-        rows.sort(key=lambda r: (r["file"] != paper.main, r["file"], r["ord"], r["id"]))
+        rows.sort(key=self.order)
         self.by_id = {r["id"]: r for r in rows}
         self.live = [r for r in rows if r["retired_snapshot"] is None]
         self.children: dict[str, list[sqlite3.Row]] = {}
@@ -187,6 +200,10 @@ class _View:
             self.flags, self.links = [], []
         self.flag_of = {f["owner_id"]: f["flag"] for f in self.flags}
 
+    def is_main(self, file: str) -> bool:
+        """Whether file belongs to the main part of the paper (the main file or a file it includes)."""
+        return (self.parts.get(file) or ("main" if file == self.paper.main else "si")) == "main"
+
     def rendered(self, kinds: tuple[str, ...]) -> list[sqlite3.Row]:
         return [self.by_id[uid] for uid in self.paths if self.by_id[uid]["kind"] in kinds]
 
@@ -194,10 +211,10 @@ class _View:
         return self.paths.get(r["id"]) or note_path(r, self.paper.main)
 
     def resolve(self, label: str, from_file: str) -> sqlite3.Row | None:
-        """The live unit with this label: same file first, then the main file, then any."""
+        """The live unit with this label: same file first, then the main part, then any."""
         cands = self.by_label.get(label, [])
         for pick in ([c for c in cands if c["file"] == from_file],
-                     [c for c in cands if c["file"] == self.paper.main], cands):
+                     [c for c in cands if self.is_main(c["file"])], cands):
             if pick:
                 return pick[0]
         return None
@@ -372,7 +389,7 @@ def _figure(v: _View, f: sqlite3.Row) -> str:
             if u is not None and any(r["kind"] == "ref" and r["target"] == f["label"]
                                      and (v.resolve(r["target"], u["file"]) or {"id": None})["id"] == f["id"] for r in refs):
                 users.append(u)
-    users.sort(key=lambda r: (r["file"] != v.paper.main, r["file"], r["ord"], r["id"]))
+    users.sort(key=v.order)
     if users:
         lines += ["", "## Referenced by", ""]
         for u in users:
@@ -489,6 +506,6 @@ def owner_of(path: str, conn: sqlite3.Connection, main: str) -> str | None:
     """Unit id whose note renders at path, by the same rule as render_vault; main is the paper's main file."""
     notes = {r[0]: r[1] for r in conn.execute("SELECT owner_id, body FROM notes")}
     rows = conn.execute(f"SELECT * FROM units WHERE kind IN ({','.join('?' * len(NOTE_KINDS))})", NOTE_KINDS).fetchall()
-    rows.sort(key=lambda r: (r["file"] != main, r["file"], r["ord"], r["id"]))
+    rows.sort(key=order_key(doc_parts(conn), main))
     owner = _note_owners(rows, notes, main).get(path)
     return owner["id"] if owner is not None else None

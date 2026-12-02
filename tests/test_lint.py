@@ -91,3 +91,11 @@ def test_negative_damage_rules(para):
 def test_glued_key_in_two_paragraphs_gives_two_findings():
     d = parse_tex("\\section{A}\\label{a}\nWe saw simulkim2020}. Done.\n\nAnd again simulkim2020}. Done.\n", "m.tex")
     assert sum(f.rule == "cite-key-outside-cite" for f in _lint([d], BIB)) == 2
+
+
+def test_multi_file_lint():
+    from test_texparse import _project
+    docs = _project()
+    found = {(f.rule, f.file, f.line) for f in lint_docs(docs, BIB)}
+    assert ("input-missing", "main.tex", 12) in found
+    assert not [f for f in found if f[0] in ("ref-unknown-label", "section-empty")]   # labels and sections span files

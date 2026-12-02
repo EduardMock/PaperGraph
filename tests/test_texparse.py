@@ -82,3 +82,58 @@ def test_abstract_environment_without_macro():
     assert len(ab) == 1 and len(ab[0].sentences) == 2 and ab[0].span.end < d.sections[0].span.start
     empty = parse_tex(src.replace("We sort seeds. It works.", "% to be written"), "m.tex")
     assert [len(b.sentences) for b in empty.blocks if b.kind == "abstract"] == [0]
+
+
+# ---------------------------------------------------------------- multi-file papers (\input, \include, \subfile)
+
+from papergraph.texparse import block_section, parse_project, section_parent  # noqa: E402
+
+PROJECT = {
+    "main.tex": "\\documentclass{article}\n\\input{macros}\n\\begin{document}\n\\begin{abstract}\nWe study rods.\n"
+                "\\end{abstract}\n\\input{sec/intro}\n\\section{Methods}\\label{sec:m}\nLead text.\n\n"
+                "\\include{sec/details.tex}\n\\subfile{missing/part}\n\\input{sec/intro}\n\\end{document}\n",
+    "macros.tex": "\\newcommand{\\tool}{RodSim}\n\\section{Not a body section}\n",
+    "sec/intro.tex": "\\section{Introduction}\\label{sec:i}\nRods are long. See Section~\\ref{sec:d}.\n\n"
+                     "\\input{sec/deep}\n",
+    "sec/deep.tex": "Text before any heading of deep.\n\n\\subsection{Deep}\nDeep text \\input{sec/intro}.\n",
+    "sec/details.tex": "Orphan text of details.\n\n\\subsection{Details}\\label{sec:d}\nDetail text.\n",
+}
+
+
+def _project(files=PROJECT, si=None):
+    def read(f):
+        if f not in files:
+            raise FileNotFoundError(f)
+        return files[f]
+    return parse_project(read, set(files), "main.tex", si)
+
+
+def test_project_follows_includes_in_reading_order():
+    docs = _project()
+    assert [d.file for d in docs] == ["main.tex", "sec/intro.tex", "sec/deep.tex", "sec/details.tex"]
+    assert all(d.part == "main" for d in docs)       # the preamble \input{macros} is not followed
+    inc = {(i.command, i.target, i.found) for i in docs[0].includes}
+    assert {("include", "sec/details.tex", True), ("subfile", "missing/part", False)} <= inc
+
+
+def test_project_structure_continues_across_files():
+    docs = _project()
+    main, intro, deep, details = docs
+    assert [s.title for s in main.sections] == ["Methods"]
+    # \section{Introduction} at the top of main is a root; the heading-less text of deep belongs to Introduction
+    assert section_parent(docs, 1, 0) is None
+    assert block_section(docs, 2, deep.blocks[0].section) == (1, 0)
+    assert section_parent(docs, 2, 0) == (1, 0)       # \subsection{Deep} nests under Introduction
+    assert section_parent(docs, 3, 0) == (0, 0)       # \subsection{Details} nests under Methods
+    assert block_section(docs, 3, details.blocks[0].section) == (0, 0)
+    assert [s.line for s in details.sections] == [3]  # lines and offsets stay per file
+    assert details.lex.source[details.sections[0].span.start:].startswith("\\subsection{Details}")
+
+
+def test_project_cycles_and_missing_si():
+    docs = _project(si="nosuch.tex")
+    assert len(docs) == 4                              # sec/intro.tex included three times, parsed once
+    files = dict(PROJECT, **{"si.tex": "\\begin{document}\n\\input{sec/si-part}\n\\end{document}\n",
+                             "sec/si-part.tex": "\\section{Extra}\nMore.\n"})
+    docs = _project(files, si="si.tex")
+    assert [(d.file, d.part) for d in docs][-2:] == [("si.tex", "si"), ("sec/si-part.tex", "si")]

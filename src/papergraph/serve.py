@@ -89,7 +89,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None =
     caption_float = _caption_floats(v)   # captions carry the refs of their float
     si_floats: dict[tuple[str, int], str] = {}
     for kind in _FLOAT_KINDS:
-        sis = [f for f in floats if f["file"] != paper.main and f["kind"] == kind]
+        sis = [f for f in floats if not v.is_main(f["file"]) and f["kind"] == kind]
         for n, f in enumerate(sis, 1):
             si_floats[(kind, n)] = f["id"]
 
@@ -105,7 +105,7 @@ def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None =
             title = _first_words(u["text_plain"])
         parent = u["parent_id"]
         nodes[u["id"]] = {
-            "id": u["id"], "kind": u["kind"], "file": u["file"], "main": u["file"] == paper.main,
+            "id": u["id"], "kind": u["kind"], "file": u["file"], "main": v.is_main(u["file"]),
             "parent": parent if parent in ids else None, "level": u["level"], "label": u["label"],
             "title": title, "line": u["line_start"], "line_end": u["line_end"], "words": u["words"] or 0,
             "total_words": v.total_words(u["id"]) if u["kind"] == "section" else None,
@@ -234,7 +234,7 @@ def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror
         uid = caption_float.get(uid, uid)
         if uid not in shown:
             continue
-        ctx = {"unit": uid, "section": top_section(uid), "main": v.by_id[uid]["file"] == paper.main,
+        ctx = {"unit": uid, "section": top_section(uid), "main": v.is_main(v.by_id[uid]["file"]),
                "sentence": _safe(texts.get(r["sentence_id"], ""))}
         if ctx not in contexts.setdefault(r["target"], []):
             contexts[r["target"]].append(ctx)

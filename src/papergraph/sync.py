@@ -17,7 +17,7 @@ from papergraph.lint import bind_units, lint_docs, record_findings
 from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats, refresh_text
 from papergraph.textnorm import TEXT_VERSION
 from papergraph.texitems import parse_bib_keys
-from papergraph.texparse import parse_tex
+from papergraph.texparse import parse_project
 from papergraph.vault.render import NOTE_KINDS, render_vault
 from papergraph.vaultview import save_own_note
 from papergraph.vault.writer import WriteReport, apply_user_edits, commit_vault, ensure_obsidian_config, write_vault
@@ -58,12 +58,8 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
     Returns stats when a new snapshot was stored.
     """
     commit = mirror.log(paper.branch, limit=1)[0]
-    docs = [parse_tex(mirror.read(commit.sha, paper.main), paper.main, abstract_macro=paper.abstract_macro)]
-    if paper.si:
-        try:
-            docs.append(parse_tex(mirror.read(commit.sha, paper.si), paper.si, abstract_macro=paper.abstract_macro))
-        except FileNotFoundError:
-            pass
+    docs = parse_project(lambda f: mirror.read(commit.sha, f), set(mirror.ls(commit.sha)), paper.main, paper.si,
+                         abstract_macro=paper.abstract_macro)
     try:
         bib_keys = frozenset(parse_bib_keys(mirror.read(commit.sha, BIB_FILE)))
     except FileNotFoundError:

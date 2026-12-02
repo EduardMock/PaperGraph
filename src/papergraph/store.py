@@ -1,14 +1,15 @@
 """Snapshot store: turn parsed LaTeX into persistent, id-stable rows, and search them.
 
 `apply_snapshot` runs inside the transaction that `commands.execute` owns and never commits.
-docs[0] of a snapshot is the main file; any further docs are supplementary (SI).
+docs[0] of a snapshot is the main file; the others are the files it includes and the
+supplementary (SI) file with its includes, each marked by ParsedDoc.part.
 """
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,7 @@ from papergraph.gitmirror import classify_origin
 from papergraph.identity import Item, match_items
 from papergraph.texitems import extract_dormant, extract_refs, extract_todos
 from papergraph.texlex import line_of
-from papergraph.texparse import ParsedDoc
+from papergraph.texparse import ParsedDoc, block_section, section_parent, with_parts
 from papergraph.textnorm import count_words, normalize, text_hash, text_macros, to_plain
 
 if TYPE_CHECKING:
@@ -56,47 +57,87 @@ def slugify(label: str | None, title: str) -> str:
     return slug or "untitled"
 
 
-def _doc_units(di: int, doc: ParsedDoc) -> list[_Unit]:
-    lx, m = doc.lex, doc.lex.masked
-    macros = text_macros(lx.source)
-    sk = lambda i: None if i is None else f"{di}:s{i}"
-    end_line = lambda sp: line_of(lx, max(sp.start, sp.end - 1))
+def _macros(docs) -> dict[str, str]:
+    """Text shorthands of all files; the main file's preamble defines most of them, and it wins."""
+    out: dict[str, str] = {}
+    for d in docs:
+        for k, v in text_macros(d.lex.source).items():
+            out.setdefault(k, v)
+    return out
+
+
+def _all_units(docs) -> list[_Unit]:
+    """Units of every doc, keyed `<doc>:<s|b|f><index>`. A section or block of an included file that
+    has no parent in its own file hangs under the section open at the include point. `ord` runs over
+    the whole paper in reading order (main part first, included files at their include point)."""
+    macros = _macros(docs)
     units: list[_Unit] = []
-    words = [0] * len(doc.sections)
-    for bi, b in enumerate(doc.blocks):
-        tex = m[b.span.start:b.span.end]
-        n = count_words(tex, macros)
-        if b.section is not None and b.kind in ("paragraph", "abstract"):
-            words[b.section] += n
-        units.append(_Unit(f"{di}:b{bi}", sk(b.section), None, {
-            "kind": b.kind, "start_off": b.span.start, "end_off": b.span.end, "line_start": b.line_start,
-            "line_end": b.line_end, "title": None, "label": None, "level": None, "text_hash": text_hash(tex),
-            "text_plain": to_plain(tex, macros), "words": n, "extra": None}))
-    for i, s in enumerate(doc.sections):
-        units.append(_Unit(sk(i), sk(s.parent), slugify(s.label, s.title), {
-            "kind": "section", "start_off": s.span.start, "end_off": s.span.end, "line_start": s.line,
-            "line_end": end_line(s.span), "title": s.title, "label": s.label, "level": s.level,
-            "text_hash": text_hash(s.label or s.title), "text_plain": None, "words": words[i], "extra": None}))
-    for fi, f in enumerate(doc.floats):
-        first = f.graphics[0] if f.graphics else None
-        units.append(_Unit(f"{di}:f{fi}", sk(f.section),
-                           slugify(f.label, PurePosixPath(first).stem if first else "figure"), {
-            "kind": f.kind, "start_off": f.span.start, "end_off": f.span.end, "line_start": f.line,
-            "line_end": end_line(f.span), "title": None, "label": f.label, "level": None,
-            "text_hash": text_hash(f.label or first or ""), "text_plain": None, "words": 0,
-            "extra": json.dumps({"graphics": f.graphics, "src": f.src})}))
-    units.sort(key=lambda u: (u.row["start_off"], _KIND_RANK.get(u.row["kind"], 2)))
-    seen: set[str] = set()
+    pos: dict[str, tuple] = {}
+    words: dict[tuple[int, int], int] = {}
+    key = lambda ref: None if ref is None else f"{ref[0]}:s{ref[1]}"
+    for di, doc in enumerate(docs):
+        lx, m = doc.lex, doc.lex.masked
+        end_line = lambda sp: line_of(lx, max(sp.start, sp.end - 1))
+        here: list[_Unit] = []
+        for bi, b in enumerate(doc.blocks):
+            tex = m[b.span.start:b.span.end]
+            n = count_words(tex, macros)
+            sec = block_section(docs, di, b.section)
+            if sec is not None and b.kind in ("paragraph", "abstract"):
+                words[sec] = words.get(sec, 0) + n
+            here.append(_Unit(f"{di}:b{bi}", key(sec), None, {
+                "kind": b.kind, "start_off": b.span.start, "end_off": b.span.end, "line_start": b.line_start,
+                "line_end": b.line_end, "title": None, "label": None, "level": None, "text_hash": text_hash(tex),
+                "text_plain": to_plain(tex, macros), "words": n, "extra": None}))
+        for i, s in enumerate(doc.sections):
+            here.append(_Unit(f"{di}:s{i}", key(section_parent(docs, di, i)), slugify(s.label, s.title), {
+                "kind": "section", "start_off": s.span.start, "end_off": s.span.end, "line_start": s.line,
+                "line_end": end_line(s.span), "title": s.title, "label": s.label, "level": s.level,
+                "text_hash": text_hash(s.label or s.title), "text_plain": None, "words": 0, "extra": None}))
+        for fi, f in enumerate(doc.floats):
+            first = f.graphics[0] if f.graphics else None
+            here.append(_Unit(f"{di}:f{fi}", key(block_section(docs, di, f.section)),
+                              slugify(f.label, PurePosixPath(first).stem if first else "figure"), {
+                "kind": f.kind, "start_off": f.span.start, "end_off": f.span.end, "line_start": f.line,
+                "line_end": end_line(f.span), "title": None, "label": f.label, "level": None,
+                "text_hash": text_hash(f.label or first or ""), "text_plain": None, "words": 0,
+                "extra": json.dumps({"graphics": f.graphics, "src": f.src})}))
+        here.sort(key=lambda u: (u.row["start_off"], _KIND_RANK.get(u.row["kind"], 2)))
+        seen: set[str] = set()
+        for u in here:
+            u.row.update(file=doc.file, slug=None)
+            pos[u.key] = (doc.part != "main", (*doc.order, u.row["start_off"]), _KIND_RANK.get(u.row["kind"], 2))
+            if u.slug_base is not None:
+                slug, k = u.slug_base, 1
+                while slug in seen:
+                    k += 1
+                    slug = f"{u.slug_base}-{k}"
+                seen.add(slug)
+                u.row["slug"] = slug
+        units += here
+    for u in units:
+        if u.row["kind"] == "section":
+            di, _, i = u.key.partition(":s")
+            u.row["words"] = words.get((int(di), int(i)), 0)
+    units.sort(key=lambda u: pos[u.key])
     for o, u in enumerate(units):
-        u.row.update(file=doc.file, ord=o, slug=None)
-        if u.slug_base is not None:
-            slug, k = u.slug_base, 1
-            while slug in seen:
-                k += 1
-                slug = f"{u.slug_base}-{k}"
-            seen.add(slug)
-            u.row["slug"] = slug
+        u.row["ord"] = o
     return units
+
+
+def section_uid(docs, uid: dict[str, str], di: int, section: int | None) -> str | None:
+    """Unit id of the section an item of docs[di] at local section index `section` belongs to."""
+    ref = block_section(docs, di, section)
+    return None if ref is None else uid[f"{ref[0]}:s{ref[1]}"]
+
+
+DOCS_KEY = "docs"
+
+
+def doc_parts(conn: sqlite3.Connection) -> dict[str, str]:
+    """File -> paper part (main | si) of the current snapshot's files, in reading order."""
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (DOCS_KEY,)).fetchone()
+    return {d["file"]: d["part"] for d in json.loads(row[0])} if row else {}
 
 
 def _norm(row) -> str:
@@ -123,7 +164,8 @@ def apply_snapshot(conn: sqlite3.Connection, seq: int, cmd: SyncSnapshot) -> Sna
         (c.sha, c.parent, c.committed_at, c.committer, c.message, classify_origin(c), seq)).lastrowid
 
     # Units: match per kind, group = file.
-    units = [u for di, d in enumerate(cmd.docs) for u in _doc_units(di, d)]
+    cmd = replace(cmd, docs=tuple(with_parts(cmd.docs)))
+    units = _all_units(cmd.docs)
     old_units = conn.execute("SELECT * FROM units WHERE retired_snapshot IS NULL").fetchall()
     old_sents = conn.execute(  # read before units are rewritten, so the order is the old document order
         "SELECT s.* FROM sentences s JOIN units u ON u.id = s.unit_id "
@@ -151,8 +193,9 @@ def apply_snapshot(conn: sqlite3.Connection, seq: int, cmd: SyncSnapshot) -> Sna
 
     # Sentences: one call, group = id of the (new) unit they sit in.
     sents: list[tuple[str, dict]] = []
+    macros = _macros(cmd.docs)
     for di, d in enumerate(cmd.docs):
-        lx, macros = d.lex, text_macros(d.lex.source)
+        lx = d.lex
         for bi, b in enumerate(d.blocks):
             label = d.sections[b.section].label if b.section is not None else None
             for si, sp in enumerate(b.sentences):
@@ -180,6 +223,8 @@ def apply_snapshot(conn: sqlite3.Connection, seq: int, cmd: SyncSnapshot) -> Sna
            [(sid[k], r) for k, r in sents if sid[k] not in old_sids], sretired)
 
     _replace_items(conn, cmd, uid, sid, {sid[k]: r["text_plain"] for k, r in sents})
+    conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (DOCS_KEY, json.dumps([{"file": d.file, "part": d.part} for d in cmd.docs])))
 
     stats = SnapshotStats(snap, unew, len(units) - unew, len(uretired), snew, len(sents) - snew, len(sretired))
     conn.execute("INSERT INTO meta(key, value) VALUES('last_stats', ?) "
@@ -193,13 +238,14 @@ def _replace_items(conn: sqlite3.Connection, cmd: SyncSnapshot, uid: dict[str, s
     for t in ("refs", "todos", "dormant", "fts"):
         conn.execute(f"DELETE FROM {t}")
     labels = {lab for d in cmd.docs for lab in d.labels}
-    si_floats = {k: sum(1 for d in cmd.docs[1:] for f in d.floats if f.kind == k) for k in ("figure", "table")}
+    si_floats = {k: sum(1 for d in cmd.docs if d.part == "si" for f in d.floats if f.kind == k)
+                 for k in ("figure", "table")}
     sent_keys: dict[str, list[str]] = {}
     refs, todos, dormant = [], [], []
     for di, d in enumerate(cmd.docs):
-        sec = lambda i: None if i is None else uid[f"{di}:s{i}"]
+        sec = lambda i, di=di: section_uid(cmd.docs, uid, di, i)
         for r in extract_refs(d):
-            owner = _ref_owner(d, di, r.offset, r.block, uid, sid)
+            owner = _ref_owner(cmd.docs, di, r.offset, r.block, uid, sid)
             if r.kind == "ref":
                 ok = r.target in labels
             elif r.kind == "cite":
@@ -226,9 +272,10 @@ def _replace_items(conn: sqlite3.Connection, cmd: SyncSnapshot, uid: dict[str, s
                      [(s, " ".join([t, *sent_keys.get(s, [])])) for s, t in sent_text.items()])
 
 
-def _ref_owner(d: ParsedDoc, di: int, offset: int, block: int | None,
+def _ref_owner(docs, di: int, offset: int, block: int | None,
                uid: dict[str, str], sid: dict[str, str]) -> str:
     """The sentence holding offset, else the innermost unit (block, float, section), else ''."""
+    d = docs[di]
     if block is not None:
         for si, sp in enumerate(d.blocks[block].sentences):
             if sp.start <= offset < sp.end:
@@ -237,22 +284,24 @@ def _ref_owner(d: ParsedDoc, di: int, offset: int, block: int | None,
     for fi, f in enumerate(d.floats):
         if f.span.start <= offset < f.span.end:
             return uid[f"{di}:f{fi}"]
-    found = ""
+    found = None
     for i, s in enumerate(d.sections):
         if s.span.start <= offset < s.span.end:
-            found = uid[f"{di}:s{i}"]
-    return found
+            found = i
+    return section_uid(docs, uid, di, found) or ""
 
 
 def refresh_text(conn: sqlite3.Connection, docs: tuple[ParsedDoc, ...] | list[ParsedDoc]) -> None:
     """Recompute the derived plain text and word counts of the live rows from `docs`, which must be
     the parse of the current snapshot. Ids, hashes and offsets are untouched. Does not commit."""
-    for di, d in enumerate(docs):
-        macros, m = text_macros(d.lex.source), d.lex.masked
-        for u in _doc_units(di, d):
-            f = u.row
-            conn.execute("UPDATE units SET text_plain=?, words=? WHERE file=? AND kind=? AND start_off=? "
-                         "AND retired_snapshot IS NULL", (f["text_plain"], f["words"], d.file, f["kind"], f["start_off"]))
+    docs = with_parts(docs)
+    macros = _macros(docs)
+    for u in _all_units(docs):
+        f = u.row
+        conn.execute("UPDATE units SET text_plain=?, words=? WHERE file=? AND kind=? AND start_off=? "
+                     "AND retired_snapshot IS NULL", (f["text_plain"], f["words"], f["file"], f["kind"], f["start_off"]))
+    for d in docs:
+        m = d.lex.masked
         for b in d.blocks:
             for sp in b.sentences:
                 conn.execute("UPDATE sentences SET text_plain=? WHERE start_off=? AND end_off=? AND retired_snapshot IS NULL "
