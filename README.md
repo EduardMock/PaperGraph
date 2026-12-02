@@ -25,7 +25,7 @@ PaperGraph reads a paper from its Overleaf git repository and never writes to it
 
 | View | What you see |
 |---|---|
-| **Map** | The paper as sections and paragraphs, with the links of whatever you select or hover |
+| **Map** | The paper in reading order, or as a graph of sections, paragraphs, figures and shared references |
 | **Balance** | Words per section, paragraph by paragraph, and which section uses which figure |
 | **References** | Every `.bib` entry and the sentences that cite it; from Zotero its abstract, your highlights and notes, and the PDF opened in the app |
 | **Vault** | The Obsidian vault, readable and editable in the browser |
@@ -76,7 +76,8 @@ Tailscale; `scripts/papergraph-app.sh` keeps both the app and a userspace Tailsc
 | Write a note on a section, paragraph or figure | the panel on the right |
 | Jump to anything | `Ctrl K` |
 | Move through paragraphs | `j` / `k` |
-| Switch view | `m` `b` `r` `v` |
+| Switch view | `m` `b` `r` `v`; `g` switches the Map between ordered and graph |
+| Hide or show the details panel | `i` |
 | Filter the current view | `/` |
 
 Flags, links and notes are stored as commands in an append-only log, written into the vault, and kept attached to

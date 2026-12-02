@@ -43,6 +43,12 @@ export default function App() {
   const [showAll, setShowAll] = useState(() => store.get("pg-links", false));
   const [compact, setCompact] = useState(() => store.get("pg-compact", false));
   const [collapsed, setCollapsed] = useState(() => new Set());
+  const [mapMode, setMapModeState] = useState(() => new URLSearchParams(location.search).get("mode") || store.get("pg-mapmode", "outline"));
+  const [graphOpts, setGraphOptsState] = useState(() => ({ cites: true, si: true, ...store.get("pg-graph", {}) }));
+  const [panel, setPanelState] = useState(() => store.get("pg-panel", true));        // the inspector on the right
+  const setMapMode = useCallback((m) => { store.set("pg-mapmode", m); setMapModeState(m); }, []);
+  const setGraphOpts = useCallback((o) => { store.set("pg-graph", o); setGraphOptsState(o); }, []);
+  const setPanel = useCallback((on) => { store.set("pg-panel", on); setPanelState(on); }, []);
   const [hovered, setHovered] = useState(null);
   const [linkFrom, setLinkFrom] = useState(null);
   const [theme, setTheme] = useState(() => new URLSearchParams(location.search).get("theme") || store.get("pg-theme", "auto"));
@@ -79,7 +85,8 @@ export default function App() {
 
   const loadRefs = useCallback(async () => { if (!refs) setRefs((await api.refs()).refs); }, [refs]);
   const loadVault = useCallback(async () => setVault(await api.vault()), []);
-  useEffect(() => { if (G && route.view === "refs") loadRefs().catch(() => {}); }, [G, route.view, loadRefs]);
+  const wantRefs = route.view === "refs" || (route.view === "map" && mapMode === "graph" && graphOpts.cites);
+  useEffect(() => { if (G && wantRefs) loadRefs().catch(() => {}); }, [G, wantRefs, loadRefs]);
   useEffect(() => { if (G) loadVault().catch(() => {}); }, [G, version, loadVault]);
 
   // ---- routing
@@ -178,6 +185,8 @@ export default function App() {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.isContentEditable) return;
       const k = e.key;
       if (k === "/") { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return; }
+      if (k === "g") { setMapMode(route.view === "map" && mapMode === "graph" ? "outline" : "graph"); if (route.view !== "map") go("map", null); return; }
+      if (k === "i") return setPanel(!panel);
       const view = VIEWS.find((v) => v.key === k);
       if (view) return go(view.id, view.id === route.view ? route.id : null);
       if (route.view === "map" && (k === "j" || k === "ArrowDown")) { e.preventDefault(); return step(1); }
@@ -190,7 +199,7 @@ export default function App() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [G, act, go, linkFrom, overlay, route, selId, setFlag]);
+  }, [G, act, go, linkFrom, mapMode, overlay, panel, route, selId, setFlag, setMapMode, setPanel]);
 
   if (error) return <div className="boot"><Logo size={44} /><p>Could not load the graph.</p><code>{error}</code></div>;
   if (!G || !ix) return <div className="boot"><Logo size={44} /><p>Loading…</p></div>;
@@ -202,7 +211,8 @@ export default function App() {
 
   const app = {
     G, ix, route, go, selId, select, pick, q, setQ, issuesOnly, setIssuesOnly, flagFilter, setFlagFilter,
-    showAll, compact, collapsed, toggleCollapsed, hovered, setHovered, linkFrom, setLinkFrom, act, setFlag,
+    showAll, setShowAll, compact, setCompact, collapsed, toggleCollapsed, foldAll, hovered, setHovered, linkFrom, setLinkFrom, act, setFlag,
+    mapMode, setMapMode, graphOpts, setGraphOpts,
     refs, vault, version, setOverlay, loadVault, obsidian, setObsidian,
   };
   const View = { map: MapView, balance: BalanceView, refs: ReferencesView, vault: VaultView }[route.view];
@@ -210,7 +220,7 @@ export default function App() {
 
   return (
     <Ctx.Provider value={app}>
-      <div className="shell">
+      <div className={cls("shell", !panel && "nopanel")}>
         <nav className="rail" aria-label="Views">
           <a className="brand" href="#/map" title="PaperGraph"><Logo /></a>
           {VIEWS.map((v) => (
@@ -237,14 +247,6 @@ export default function App() {
             <kbd>/</kbd>
           </label>
           <button className="ghost" onClick={() => setOverlay({ type: "palette" })} title="Jump to anything">Jump <kbd>Ctrl K</kbd></button>
-          {route.view === "map" && (
-            <div className="toggles">
-              <button className="chipbtn" aria-pressed={issuesOnly} onClick={() => setIssuesOnly(!issuesOnly)}>Issues only</button>
-              <button className="chipbtn" aria-pressed={showAll} onClick={() => { store.set("pg-links", !showAll); setShowAll(!showAll); }}>All links</button>
-              <button className="chipbtn" aria-pressed={compact} onClick={() => { store.set("pg-compact", !compact); setCompact(!compact); }}>Compact</button>
-              <button className="chipbtn" onClick={foldAll} title="Collapse or expand every section"><Icon name="fold" size={15} /></button>
-            </div>
-          )}
           <div className="stats">
             <span className="stat" data-tone="err"><b>{count("error")}</b> errors</span>
             <span className="stat" data-tone="warn"><b>{count("warn")}</b> warnings</span>
@@ -252,6 +254,7 @@ export default function App() {
             <span className="stat" data-tone="flag"><b>{flagged}</b> flags</span>
             <span className="stat mono" title="Overleaf commit · data loaded at">{G.sha} · {loadedAt}</span>
           </div>
+          <button className="iconbtn" aria-pressed={panel} title={panel ? "Hide the details panel (i)" : "Show the details panel (i)"} onClick={() => setPanel(!panel)}><Icon name="panel" size={18} /></button>
         </header>
 
         {linkFrom && (
@@ -262,7 +265,7 @@ export default function App() {
         )}
 
         <main className="stage" data-view={route.view}><View /></main>
-        <aside className="inspector"><Inspector /></aside>
+        {panel && <aside className="inspector"><Inspector /></aside>}
       </div>
 
       {overlay?.type === "palette" && <Palette views={VIEWS} onClose={() => setOverlay(null)} />}

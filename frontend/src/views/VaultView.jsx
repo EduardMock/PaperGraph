@@ -61,6 +61,7 @@ export default function VaultView() {
   const [missing, setMissing] = useState(false);
   const [draft, setDraft] = useState(null);           // {path, content, base} while editing one of the user's notes
   const [saving, setSaving] = useState(false);
+  const [tree, setTree] = useState(() => store.get("pg-vault-tree", true));        // the file list on the left
   const files = vault?.files || [];
   const path = route.id || files.find((f) => !f.path.includes("/"))?.path || files[0]?.path || null;
   const meta = files.find((f) => f.path === path);
@@ -105,7 +106,7 @@ export default function VaultView() {
   const folder = path?.includes("/") ? path.split("/")[0] : "";
 
   return (
-    <div className="vault">
+    <div className={cls("vault", !tree && "notree")}>
       <div className="vaultside">
         <div className="vaulthead">
           <span className="eyebrow">{G.vault || "Vault"}</span>
@@ -135,6 +136,7 @@ export default function VaultView() {
 
       <article className="notepane">
         <div className="notebar">
+          <button className="iconbtn" aria-pressed={tree} title={tree ? "Hide the file list" : "Show the file list"} onClick={() => { store.set("pg-vault-tree", !tree); setTree(!tree); }}><Icon name="tree" size={18} /></button>
           <span className="mono path">{path}</span>
           <span className={cls("kind", meta?.own || isNew ? "own" : "gen")}>{meta?.own || isNew ? "your note" : "generated from the paper"}</span>
           <div className="grow" />

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../App.jsx";
-import { FLAGS, cls, flagStyle, isFloat, matches, worst } from "../lib.js";
+import { FLAGS, cls, flagStyle, isFloat, matches, store, worst } from "../lib.js";
+import GraphView from "./GraphView.jsx";
 import { Icon } from "../icons.jsx";
 
 /** Which units survive the filters; a section survives when it or anything inside it does. */
@@ -175,7 +176,7 @@ function Edges({ host }) {
   );
 }
 
-export default function MapView() {
+function Outline() {
   const { ix, select, selId, linkFrom } = useApp();
   const host = useRef(null);
   const visible = useVisible();
@@ -186,6 +187,41 @@ export default function MapView() {
       <Edges host={host} />
       <Column title="Paper" roots={main} visible={visible} />
       <Column title="Supporting Information" roots={si} visible={visible} />
+    </div>
+  );
+}
+
+/** The Map has two faces: the paper in reading order, and the same units as a graph. */
+export default function MapView() {
+  const { mapMode, setMapMode, issuesOnly, setIssuesOnly, showAll, setShowAll, compact, setCompact, foldAll,
+    graphOpts, setGraphOpts, flagFilter, setFlagFilter } = useApp();
+  const graph = mapMode === "graph";
+  const set = (key, setter, value) => { store.set(key, value); setter(value); };
+  return (
+    <div className={cls("mapwrap", graph && "asgraph")}>
+      <div className="maptools">
+        <span className="seg" role="group" aria-label="Representation">
+          <button aria-pressed={!graph} onClick={() => setMapMode("outline")} title="The paper in reading order"><Icon name="outline" size={15} /> Ordered</button>
+          <button aria-pressed={graph} onClick={() => setMapMode("graph")} title="The same units as a graph (g)"><Icon name="graph" size={15} /> Graph</button>
+        </span>
+        <span className="sep" />
+        <button className="chipbtn" aria-pressed={issuesOnly} onClick={() => setIssuesOnly(!issuesOnly)} title="Only items with findings or todos">Issues only</button>
+        {flagFilter && <button className="chipbtn" aria-pressed="true" onClick={() => setFlagFilter(null)} title="Clear the flag filter">Flag: {FLAGS[flagFilter].label} ×</button>}
+        {graph ? (
+          <>
+            <button className="chipbtn" aria-pressed={graphOpts.cites} onClick={() => setGraphOpts({ ...graphOpts, cites: !graphOpts.cites })} title="Show the references and which paragraphs share them">References</button>
+            <button className="chipbtn" aria-pressed={graphOpts.si} onClick={() => setGraphOpts({ ...graphOpts, si: !graphOpts.si })} title="Include the Supporting Information">SI</button>
+            <span className="hint tip">Scroll to zoom, drag to pan, drag a node to move it.</span>
+          </>
+        ) : (
+          <>
+            <button className="chipbtn" aria-pressed={showAll} onClick={() => set("pg-links", setShowAll, !showAll)} title="Draw every link, not only those of the selected item">All links</button>
+            <button className="chipbtn" aria-pressed={compact} onClick={() => set("pg-compact", setCompact, !compact)} title="Hide the paragraph text">Compact</button>
+            <button className="chipbtn" onClick={foldAll} title="Collapse or expand every section"><Icon name="fold" size={15} /> Fold</button>
+          </>
+        )}
+      </div>
+      {graph ? <GraphView opts={graphOpts} /> : <Outline />}
     </div>
   );
 }
