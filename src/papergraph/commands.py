@@ -118,7 +118,10 @@ def execute(conn: sqlite3.Connection, cmd: Any, actor: str, surface: str) -> Res
     if handler is None:
         raise TypeError(f"unknown command type: {type(cmd).__name__}")
     payload = json.dumps(PAYLOADS.get(type(cmd), dataclasses.asdict)(cmd), sort_keys=True)
-    with conn:
+    if conn.in_transaction:
+        raise RuntimeError("execute() needs a connection with no open transaction")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
         seq = conn.execute("SELECT coalesce(max(seq),0)+1 FROM events").fetchone()[0]
         status, reason = handler(conn, cmd, seq)
         conn.execute(
@@ -127,4 +130,8 @@ def execute(conn: sqlite3.Connection, cmd: Any, actor: str, surface: str) -> Res
             (seq, datetime.now(timezone.utc).isoformat(timespec="seconds"), actor, surface,
              type(cmd).__name__, payload, status, reason),
         )
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
     return Result(seq, status, reason)

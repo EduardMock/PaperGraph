@@ -31,6 +31,7 @@ def test_unknown_fp_rejected(conn):
 
 def test_dismiss(conn):
     conn.execute("INSERT INTO findings(fp,rule,severity,message,status) VALUES('f1','r','warn','m','open')")
+    conn.commit()
     r = execute(conn, DismissFinding("f1", "known"), "edm", "cli")
     assert tuple(conn.execute("SELECT status, dismissed_seq FROM findings").fetchone()) == ("dismissed", r.seq)
 
@@ -49,3 +50,51 @@ def test_handler_error_rolls_back(conn, monkeypatch):
     with pytest.raises(ZeroDivisionError):
         execute(conn, SetWordTarget("u0001", 1), "edm", "cli")
     assert conn.execute("SELECT count(*) FROM events").fetchone()[0] == 0
+
+
+def test_open_transaction_is_refused_and_untouched(conn):
+    conn.execute("INSERT INTO meta(key, value) VALUES('k','v')")
+    with pytest.raises(RuntimeError):
+        execute(conn, SetWordTarget("u0001", 1), "edm", "cli")
+    assert conn.in_transaction
+    assert conn.execute("SELECT count(*) FROM meta").fetchone()[0] == 1
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM meta").fetchone()[0] == 0
+
+
+def test_note_payload_has_no_body(conn):
+    execute(conn, SetNote("u0001", "secret paper text", None), "edm", "cli")
+    payload = conn.execute("SELECT payload FROM events").fetchone()[0]
+    assert "secret paper text" not in payload and "u0001" in payload
+
+
+def test_unknown_command_type(conn):
+    with pytest.raises(TypeError):
+        execute(conn, object(), "edm", "cli")
+    assert conn.execute("SELECT count(*) FROM events").fetchone()[0] == 0
+
+
+def test_mode_and_target_keep_both_columns(conn):
+    execute(conn, SetSectionMode("u0001", "live"), "edm", "cli")
+    execute(conn, SetWordTarget("u0001", 500), "edm", "cli")
+    row = conn.execute("SELECT mode, word_target FROM section_settings").fetchone()
+    assert tuple(row) == ("live", 500)
+
+
+def test_stale_note_reason(conn):
+    execute(conn, SetNote("u0001", "first", None), "edm", "web")
+    r = execute(conn, SetNote("u0001", "second", text_hash("other")), "edm", "vault")
+    assert (r.status, r.reason) == ("applied", "stale-base")
+
+
+def test_next_id_joins_handler_transaction(conn, monkeypatch):
+    from papergraph.db import next_id
+
+    def handler(c, cmd, seq):
+        next_id(c, "u")
+        raise ZeroDivisionError
+
+    monkeypatch.setitem(HANDLERS, SetWordTarget, handler)
+    with pytest.raises(ZeroDivisionError):
+        execute(conn, SetWordTarget("u0001", 1), "edm", "cli")
+    assert conn.execute("SELECT count(*) FROM id_seq").fetchone()[0] == 0
