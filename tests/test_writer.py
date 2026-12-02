@@ -1,11 +1,11 @@
-from papergraph.commands import execute
+from papergraph.commands import SetNote, execute
 from papergraph.vault.render import NOTES_MARKER, render_vault
 from papergraph.vault.writer import commit_vault, ingest_user_edits, write_vault
 from helpers import snap
 
 
 def roundtrip(conn, paper, vault):
-    for cmd in ingest_user_edits(conn, vault): execute(conn, cmd, "edm", "vault")
+    for cmd in ingest_user_edits(conn, vault, main=paper.main): execute(conn, cmd, "edm", "vault")
     return write_vault(conn, vault, render_vault(conn, paper), main=paper.main)
 
 def test_first_write_then_zero(synced, paper, tmp_path):
@@ -31,7 +31,7 @@ def test_marker_deleted_keeps_text(synced, paper, tmp_path):                 # R
 def test_crlf_is_not_a_user_edit(synced, paper, tmp_path):                   # Review Focus 4
     v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/introduction.md"
     p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
-    assert ingest_user_edits(synced, v) == []
+    assert ingest_user_edits(synced, v, main=paper.main) == []
 
 def test_conflict_copy_ignored(synced, paper, tmp_path):                     # Review Focus 4
     v = tmp_path / "v"; roundtrip(synced, paper, v)
@@ -53,16 +53,37 @@ def test_no_open_transaction_and_tmp_excluded(synced, paper, tmp_path):
     v = tmp_path / "v"; roundtrip(synced, paper, v)
     assert not synced.in_transaction
     p = v / "sections/introduction.md"; p.write_text(p.read_text() + "note\n")
-    assert len(ingest_user_edits(synced, v)) == 1 and not synced.in_transaction
+    assert len(ingest_user_edits(synced, v, main=paper.main)) == 1 and not synced.in_transaction
     assert not list(v.rglob(".pg-tmp-*"))
 
 def test_edit_to_generated_part_only_is_not_a_note(synced, paper, tmp_path):
     v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/introduction.md"
     p.write_text("scribble\n" + p.read_text())
-    assert ingest_user_edits(synced, v) == []
+    assert ingest_user_edits(synced, v, main=paper.main) == []
     assert "sections/introduction.md" in roundtrip(synced, paper, v).written
 
 def test_deleted_tracked_file_is_rewritten(synced, paper, tmp_path):
     v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/introduction.md"
     p.unlink()
-    assert ingest_user_edits(synced, v) == [] and roundtrip(synced, paper, v).written == ["sections/introduction.md"]
+    assert ingest_user_edits(synced, v, main=paper.main) == [] and roundtrip(synced, paper, v).written == ["sections/introduction.md"]
+
+
+def test_crash_before_tracking_owner_change_keeps_note(synced, paper, tmp_path, mini_dir):   # review fix 1
+    v = tmp_path / "v"; text = (mini_dir / "main.tex").read_text()
+    cat = synced.execute("SELECT id FROM units WHERE slug='catalyst' AND retired_snapshot IS NULL").fetchone()[0]
+    execute(synced, SetNote(cat, "OLD CAT NOTE", None), "edm", "vault")
+    snap(synced, text.replace("\\subsection{Catalyst}\n", ""), "a2", "a1")
+    roundtrip(synced, paper, v)
+    assert synced.execute("SELECT owner_id FROM vault_files WHERE path='sections/catalyst.md'").fetchone()[0] == cat
+    snap(synced, text, "a3", "a2")
+    new = synced.execute("SELECT id FROM units WHERE slug='catalyst' AND retired_snapshot IS NULL").fetchone()[0]
+    assert new != cat
+    # crash: rendered file written to disk, vault_files not updated
+    (v / "sections/catalyst.md").write_text(render_vault(synced, paper)["sections/catalyst.md"])
+    roundtrip(synced, paper, v)
+    assert synced.execute("SELECT body FROM notes WHERE owner_id=?", (cat,)).fetchone()[0] == "OLD CAT NOTE"
+
+def test_non_utf8_file_does_not_abort(synced, paper, tmp_path):
+    v = tmp_path / "v"; roundtrip(synced, paper, v); p = v / "sections/introduction.md"
+    p.write_bytes(p.read_bytes() + b"caf\xe9\n")
+    assert [c.body for c in ingest_user_edits(synced, v, main=paper.main)] == ["caf\ufffd"]

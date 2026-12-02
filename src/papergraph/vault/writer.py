@@ -41,13 +41,19 @@ def _sha(content: str) -> str:
 
 def _read(path: Path) -> str | None:
     try:
-        return _normalise(path.read_bytes().decode("utf-8"))
+        return _normalise(path.read_bytes().decode("utf-8", errors="replace"))
     except FileNotFoundError:
         return None
 
 
-def ingest_user_edits(conn: sqlite3.Connection, vault: Path) -> list[SetNote]:
-    """One SetNote per tracked note whose user body differs from the stored note."""
+def ingest_user_edits(conn: sqlite3.Connection, vault: Path, *, main: str) -> list[SetNote]:
+    """One SetNote per tracked note whose user body differs from the stored note.
+
+    Edits are attributed to the owner recorded in vault_files. When the path's current owner
+    differs (an interrupted write may have left our own render for the new owner on disk), a body
+    that is empty or equals the current owner's note is not an edit. Clearing a note is accepted
+    only with the marker intact and no owner change.
+    """
     vault = Path(vault)
     rows = conn.execute("SELECT path, sha256, owner_id FROM vault_files WHERE owner_id IS NOT NULL ORDER BY path").fetchall()
     notes = {r[0]: r[1] for r in conn.execute("SELECT owner_id, body FROM notes")}
@@ -57,10 +63,16 @@ def ingest_user_edits(conn: sqlite3.Connection, vault: Path) -> list[SetNote]:
         if disk is None or _sha(disk) == sha:
             continue
         generated, body = split_notes(disk)
-        if NOTES_MARKER not in generated:
+        has_marker = NOTES_MARKER in generated
+        if not has_marker:
             body = disk.strip()
+        current = owner_of(path, conn, main)
+        if current != owner and (not body or body == (notes.get(current) or "").strip()):
+            continue
         stored = notes.get(owner)
         if body == (stored or "").strip():
+            continue
+        if not body and not (has_marker and current == owner):
             continue
         out.append(SetNote(owner, body, text_hash(stored) if stored is not None else None))
     return out
@@ -94,17 +106,19 @@ def write_vault(conn: sqlite3.Connection, vault: Path, files: dict[str, str], *,
         else:
             _write_atomic(vault / path, content)
             written.append(path)
+        # Commit per file so a crash leaves at most one file out of step with vault_files.
         conn.execute(
             "INSERT INTO vault_files(path, sha256, owner_id, snapshot_id) VALUES(?,?,?,?) "
             "ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256, owner_id=excluded.owner_id, "
             "snapshot_id=excluded.snapshot_id",
             (path, sha, owner_of(path, conn, main), snapshot_id),
         )
+        conn.commit()
     deleted = sorted(r[0] for r in conn.execute("SELECT path FROM vault_files") if r[0] not in files)
     for path in deleted:
         (vault / path).unlink(missing_ok=True)
         conn.execute("DELETE FROM vault_files WHERE path=?", (path,))
-    conn.commit()
+        conn.commit()
     return WriteReport(written, deleted, unchanged)
 
 
