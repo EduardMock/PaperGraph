@@ -1,7 +1,9 @@
 from collections import Counter
 
 from papergraph.commands import DismissFinding, execute
-from papergraph.lint import fingerprint, lint_docs, record_findings
+from papergraph.commands import SyncSnapshot
+from papergraph.gitmirror import CommitInfo
+from papergraph.lint import BLOCK_KEY, SECTION_KEY, bind_units, fingerprint, lint_docs, record_findings
 from papergraph.texparse import parse_tex
 
 BIB = frozenset({"kim2020", "fisher1936", "unused2001"})
@@ -34,10 +36,22 @@ def test_word_budget():
     assert [f.rule for f in lint_docs([d], BIB, word_targets={"sec-a": 3})] == ["word-budget"]
 
 
-def test_fp_stable_under_line_shift(mini_dir):
+def test_fp_stable_under_line_shift(conn, mini_dir):
     t = (mini_dir / "spliced.tex").read_text()
-    fp = lambda src: {fingerprint(f) for f in lint_docs([parse_tex(src, "spliced.tex")], BIB)}
-    assert fp(t) == fp(t.replace("\\begin{document}", "\\begin{document}\n\n"))
+
+    def fps(src, sha):
+        doc = parse_tex(src, "spliced.tex")
+        execute(conn, SyncSnapshot(CommitInfo(sha, None, "a", "node", "2026-12-02T10:00:00Z", "m"), (doc,), BIB),
+                "system", "system")
+        found = bind_units(conn, lint_docs([doc], BIB))
+        assert not [f.key for f in found if f.key.startswith((BLOCK_KEY, SECTION_KEY))]
+        return {fingerprint(f) for f in found}
+    assert fps(t, "a1") == fps(t.replace("\\begin{document}", "\\begin{document}\n\n"), "a2")
+
+
+def test_word_budget_counts_subsections():
+    d = parse_tex("\\section{A}\\label{sec:a}\n\\subsection{B}\\label{b}\nOne two three four five.\n", "m.tex")
+    assert [f.rule for f in lint_docs([d], BIB, word_targets={"sec-a": 3})] == ["word-budget"]
 
 
 def test_dismissed_stays_and_resolved(conn, mini_dir):

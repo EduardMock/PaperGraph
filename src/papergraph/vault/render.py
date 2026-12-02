@@ -198,6 +198,12 @@ class _View:
     def float_link(self, r: sqlite3.Row) -> str:
         return _link(self.path(r), self.float_name(r))
 
+    def total_words(self, uid: str) -> int:
+        """Words of a live section and all its live subsections; units.words holds only its own."""
+        r = self.by_id[uid]
+        return (r["words"] or 0) + sum(self.total_words(k["id"]) for k in self.children.get(uid, [])
+                                       if k["kind"] == "section")
+
     def word_target(self, uid: str) -> int | None:
         s = self.settings.get(uid)
         return s["word_target"] if s is not None else None
@@ -234,7 +240,7 @@ def _index(v: _View, sections: list[sqlite3.Row]) -> str:
     lines += ["", f"# {p.key}", "", f"[Open in Overleaf](https://www.overleaf.com/project/{p.overleaf_id})",
               "", "## Sections", ""]
     lines += _table(["Section", "Words", "Target"],
-                    [[v.section_link(s), s["words"], v.word_target(s["id"])]
+                    [[v.section_link(s), v.total_words(s["id"]), v.word_target(s["id"])]
                      for s in sections if s["retired_snapshot"] is None])
     counts: dict[str, int] = {}
     for f in v.findings:
@@ -351,10 +357,10 @@ def _words(v: _View, sections: list[sqlite3.Row]) -> str:
     for s in sections:
         if s["retired_snapshot"] is not None:
             continue
-        target = v.word_target(s["id"])
-        diff = "" if target is None else f"{s['words'] - target:+d}"
-        rows.append([v.section_link(s), s["words"], target, diff])
-    lines = _report_head(v, "Words") + _table(["Section", "Words", "Target", "Difference"], rows)
+        target, total = v.word_target(s["id"]), v.total_words(s["id"])
+        diff = "" if target is None else f"{total - target:+d}"
+        rows.append([v.section_link(s), s["words"], total, target, diff])
+    lines = _report_head(v, "Words") + _table(["Section", "Own", "Total", "Target", "Difference"], rows)
     return _doc(lines)
 
 

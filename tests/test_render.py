@@ -131,3 +131,13 @@ def test_owner_of_requires_main(synced):
     # Units from a file other than main live under a prefixed path, never the bare one.
     assert owner_of("sections/sec-pep.md", synced, "other.tex") is None
     assert owner_of("sections/main-sec-pep.md", synced, "other.tex") is not None
+
+
+def test_words_report_own_and_total(synced, paper):
+    sec = {u["slug"]: u for u in current_units(synced, "section")}
+    words = render_vault(synced, paper)["reports/words.md"]
+    assert "| Section | Own | Total | Target | Difference |" in words
+    total = sec["sec-pep"]["words"] + sec["catalyst"]["words"]
+    assert sec["sec-results"]["words"] == 0 and total > 0
+    assert f"| [[sections/sec-results\\|Results]] | 0 | {total} |  |  |" in words
+    assert f"| [[sections/sec-results\\|Results]] | {total} |" in render_vault(synced, paper)["0_MINI.md"]

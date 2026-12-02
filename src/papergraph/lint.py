@@ -4,15 +4,15 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Sequence
 
 from papergraph.sentences import DISPLAY_ENVS
 from papergraph.store import slugify
 from papergraph.texitems import extract_refs
-from papergraph.texlex import Span, brace_errors, line_of
+from papergraph.texlex import brace_errors, line_of
 from papergraph.texparse import ParsedDoc
-from papergraph.textnorm import count_words, text_hash, to_plain
+from papergraph.textnorm import count_words, to_plain
 
 OVERSIZE = 3000
 MIN_KEY_LEN = 6
@@ -43,7 +43,14 @@ class Finding:
     file: str
     line: int
     message: str
-    key: str  # content-based (label, title or block hash), never a line number
+    # Never a line number. Block and section rules start with a provisional location key
+    # (BLOCK_KEY / SECTION_KEY + "<file>:<start_off>"); bind_units rewrites it to the unit id.
+    key: str
+    unit_id: str | None = None
+
+
+BLOCK_KEY = "block@"
+SECTION_KEY = "section@"
 
 
 def fingerprint(f: Finding) -> str:
@@ -92,7 +99,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
         for b in doc.blocks:
             text = m[b.span.start:b.span.end]
             if b.kind == "paragraph":
-                bkey = text_hash(text)
+                bkey = f"{BLOCK_KEY}{doc.file}:{b.span.start}"
                 errs = brace_errors(m, b.span)
                 if errs:
                     add("brace-unbalanced", "error", doc, line_of(lx, errs[0][0]),
@@ -113,7 +120,7 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
                 word = pm.group(1).lower()
                 raw = re.search(r"\b" + re.escape(word) + r"\s+" + re.escape(word) + r"\b", text, re.IGNORECASE)
                 line = line_of(lx, b.span.start + raw.start()) if raw else b.line_start
-                add("word-repeated", "info", doc, line, f"Word '{word}' repeated", f"{text_hash(text)}|{word}")
+                add("word-repeated", "info", doc, line, f"Word '{word}' repeated", f"{BLOCK_KEY}{doc.file}:{b.span.start}|{word}")
             if b.kind == "abstract" and not b.sentences:
                 add("abstract-empty", "warn", doc, b.line_start, "Abstract has no sentence", "abstract")
 
@@ -129,33 +136,61 @@ def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str] | None,
             if label_files[label] == 2:
                 add("label-duplicate", "error", doc, line_of(lx, lm.start()), f"Label {label} defined twice", label)
 
+        def skey(s) -> str:
+            return f"{SECTION_KEY}{doc.file}:{s.span.start}"
+
         for si, s in enumerate(doc.sections):
-            slug = slugify(s.label, s.title)
             if s.starred:
                 continue
             if s.label is None:
-                add("section-unlabelled", "info", doc, s.line, f"Section '{s.title}' has no label", slug)
+                add("section-unlabelled", "info", doc, s.line, f"Section '{s.title}' has no label", skey(s))
             has_para = any(b.kind == "paragraph" and b.section == si for b in doc.blocks)
             has_sub = any(o.parent == si for o in doc.sections)
             if not has_para and not has_sub:
-                add("section-empty", "warn", doc, s.line, f"Section '{s.title}' is empty", slug)
+                add("section-empty", "warn", doc, s.line, f"Section '{s.title}' is empty", skey(s))
 
         if word_targets:
+            own = [0] * len(doc.sections)
+            for b in doc.blocks:
+                if b.section is not None and b.kind in ("paragraph", "abstract"):
+                    own[b.section] += count_words(m[b.span.start:b.span.end])
+            total = own[:]  # subtree totals: parents come before their subsections
+            for si in reversed(range(len(doc.sections))):
+                parent = doc.sections[si].parent
+                if parent is not None:
+                    total[parent] += total[si]
             for si, s in enumerate(doc.sections):
-                slug = slugify(s.label, s.title)
-                target = word_targets.get(slug)
-                if target is None:
-                    continue
-                words = sum(count_words(m[b.span.start:b.span.end]) for b in doc.blocks
-                            if b.section == si and b.kind in ("paragraph", "abstract"))
-                if words > target:
-                    add("word-budget", "info", doc, s.line, f"Section has {words} words, target {target}", slug)
+                target = word_targets.get(slugify(s.label, s.title))
+                if target is not None and total[si] > target:
+                    add("word-budget", "info", doc, s.line, f"Section has {total[si]} words, target {target}",
+                        skey(s))
 
         if di == 0:
             for fl in doc.floats:
                 if fl.label and fl.label not in ref_targets:
                     add("float-unreferenced", "warn", doc, fl.line, f"{fl.kind} {fl.label} is never referenced",
                         fl.label)
+    return out
+
+
+def bind_units(conn: sqlite3.Connection, findings: list[Finding]) -> list[Finding]:
+    """Rewrite provisional location keys to `<unit id>|<extra>` using the live units of the stored snapshot.
+
+    A unit keeps its id across edits, so the fingerprint of a block or section finding survives edits
+    elsewhere in the paragraph and line shifts. A key whose unit is not live stays provisional.
+    """
+    ids: dict[str, str] = {}
+    for r in conn.execute("SELECT id, kind, file, start_off FROM units WHERE retired_snapshot IS NULL"):
+        prefix = SECTION_KEY if r["kind"] == "section" else BLOCK_KEY
+        ids[f"{prefix}{r['file']}:{r['start_off']}"] = r["id"]
+    out = []
+    for f in findings:
+        if f.key.startswith((BLOCK_KEY, SECTION_KEY)):
+            loc, sep, extra = f.key.partition("|")
+            uid = ids.get(loc)
+            if uid is not None:
+                f = replace(f, key=uid + sep + extra, unit_id=uid)
+        out.append(f)
     return out
 
 
@@ -169,13 +204,13 @@ def record_findings(conn: sqlite3.Connection, snapshot_id: int, findings: list[F
         status = known.get(fp)
         if status is None:
             conn.execute(
-                "INSERT INTO findings(fp, rule, severity, file, line, message, first_snapshot, last_snapshot, status) "
-                "VALUES(?,?,?,?,?,?,?,?, 'open')",
-                (fp, f.rule, f.severity, f.file, f.line, f.message, snapshot_id, snapshot_id))
+                "INSERT INTO findings(fp, rule, severity, file, line, unit_id, message, first_snapshot, last_snapshot, "
+                "status) VALUES(?,?,?,?,?,?,?,?,?, 'open')",
+                (fp, f.rule, f.severity, f.file, f.line, f.unit_id, f.message, snapshot_id, snapshot_id))
         elif status != "dismissed":
             conn.execute(
-                "UPDATE findings SET status='open', severity=?, file=?, line=?, message=?, last_snapshot=? WHERE fp=?",
-                (f.severity, f.file, f.line, f.message, snapshot_id, fp))
+                "UPDATE findings SET status='open', severity=?, file=?, line=?, unit_id=?, message=?, last_snapshot=? "
+                "WHERE fp=?", (f.severity, f.file, f.line, f.unit_id, f.message, snapshot_id, fp))
     for fp, status in known.items():
         if status == "open" and fp not in current:
             conn.execute("UPDATE findings SET status='resolved' WHERE fp=?", (fp,))

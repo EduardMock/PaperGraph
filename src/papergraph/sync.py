@@ -12,7 +12,7 @@ from papergraph.commands import SetSectionMode, SetWordTarget, SyncSnapshot, exe
 from papergraph.config import Config, PaperConfig
 from papergraph.db import connect
 from papergraph.gitmirror import Mirror
-from papergraph.lint import lint_docs, record_findings
+from papergraph.lint import bind_units, lint_docs, record_findings
 from papergraph.store import SnapshotStats, current_snapshot, current_units, last_stats
 from papergraph.texitems import parse_bib_keys
 from papergraph.texparse import parse_tex
@@ -50,6 +50,7 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
     """Parse the branch head, lint it, store it as a snapshot when `store`, and record its findings.
 
     Lint runs before the snapshot commits, so a lint failure never leaves a stored sha without findings.
+    Its location keys are bound to unit ids once the snapshot is stored.
     The meta key LINTED_KEY commits together with the findings; a sync that died in between re-lints.
     Returns stats when a new snapshot was stored.
     """
@@ -73,7 +74,7 @@ def _snapshot(conn: sqlite3.Connection, mirror: Mirror, paper: PaperConfig, who:
     snapshot_id = current_snapshot(conn)["id"]
     conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                  (LINTED_KEY, str(snapshot_id)))
-    record_findings(conn, snapshot_id, findings)  # commits the meta row with the findings
+    record_findings(conn, snapshot_id, bind_units(conn, findings))  # commits the meta row with the findings
     return last_stats(conn) if applied else None
 
 

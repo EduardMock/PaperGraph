@@ -82,3 +82,34 @@ def test_no_bibliography_skips_cite_unknown_key(cfg, repos, mini_dir):
     db = connect(cfg.db_path("MINI"))
     assert db.execute("SELECT count(*) FROM findings WHERE rule='cite-unknown-key'").fetchone()[0] == 0
     assert db.execute("SELECT count(*) FROM refs WHERE kind='cite'").fetchone()[0] > 0
+
+def test_dismissed_block_finding_survives_paragraph_edit(cfg, repos, mini_dir):
+    base = (mini_dir / "main.tex").read_text()
+    old = "Peptides cluster cleanly \\TODO{cite data}."
+    para = ("Peptides cluster {cleanly in every run we made. The second sentence stays the same in all versions. "
+            "The third sentence is TAIL.")
+    commit_file(repos, "main.tex", base.replace(old, para.replace("TAIL", "short")))
+    sync_paper(cfg, "MINI")
+    db = connect(cfg.db_path("MINI"))
+    fp, uid = db.execute("SELECT fp, unit_id FROM findings WHERE rule='brace-unbalanced'").fetchone()
+    assert uid is not None and db.execute("SELECT kind FROM units WHERE id=?", (uid,)).fetchone()[0] == "paragraph"
+    assert main(["--config", str(cfg.root / "config.toml"), "dismiss", "MINI", fp, "--reason", "known"]) == 0
+    commit_file(repos, "main.tex", "\n\n" + base.replace(old, para.replace("TAIL", "a little longer now")))
+    sync_paper(cfg, "MINI")
+    rows = db.execute("SELECT fp, status FROM findings WHERE rule='brace-unbalanced'").fetchall()
+    assert [tuple(r) for r in rows] == [(fp, "dismissed")]
+    commit_file(repos, "main.tex", base.replace(old, para.replace("TAIL", "short").replace("{cleanly", "cleanly")))
+    sync_paper(cfg, "MINI")
+    assert db.execute("SELECT count(*) FROM findings WHERE rule='brace-unbalanced' AND status='open'").fetchone()[0] == 0
+    assert db.execute("SELECT status FROM findings WHERE fp=?", (fp,)).fetchone()[0] == "dismissed"
+
+def test_open_block_finding_resolves_when_fixed(cfg, repos, mini_dir):
+    base = (mini_dir / "main.tex").read_text()
+    old = "Peptides cluster cleanly \\TODO{cite data}."
+    commit_file(repos, "main.tex", base.replace(old, "Peptides cluster {cleanly in every run we made."))
+    sync_paper(cfg, "MINI")
+    db = connect(cfg.db_path("MINI"))
+    fp = db.execute("SELECT fp FROM findings WHERE rule='brace-unbalanced'").fetchone()[0]
+    commit_file(repos, "main.tex", base.replace(old, "Peptides cluster cleanly in every run we made."))
+    sync_paper(cfg, "MINI")
+    assert db.execute("SELECT status FROM findings WHERE fp=?", (fp,)).fetchone()[0] == "resolved"
