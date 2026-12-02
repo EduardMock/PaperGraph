@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaperGraph</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --fg: #1d1d1f; --muted: #6b6b70; --border: #d9d9de;
+  --band: #efeff2; --chip: #ffffff; --accent: #2f6fdf; --fig: #2f9e6b; --si: #8a5cd6;
+  --err: #d43c3c; --warn: #d98a00; --info: #8a8a90; --todo: #b5651d; --edge: rgba(40,40,60,.22);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161618; --panel: #1f1f22; --fg: #ececf0; --muted: #9a9aa2; --border: #34343a;
+    --band: #1b1b1e; --chip: #26262a; --accent: #6b9cff; --fig: #4cc38a; --si: #b08cff;
+    --err: #ff6b6b; --warn: #ffb347; --info: #8f8f96; --todo: #e09a5a; --edge: rgba(220,220,240,.20);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px 16px;
+  align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
+header h1 { font-size: 15px; margin: 0; }
+header .meta { color: var(--muted); }
+header input[type=search] { flex: 1 1 180px; max-width: 320px; padding: 5px 8px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--bg); color: var(--fg); }
+header label { color: var(--muted); user-select: none; }
+header button { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+  color: var(--fg); cursor: pointer; }
+.legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+main { display: flex; gap: 0; align-items: flex-start; }
+#canvas { position: relative; flex: 1 1 auto; min-width: 0; padding: 16px; }
+#edges { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+#edges path { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+#edges path.si { stroke-dasharray: 4 3; }
+#edges path.on { stroke: var(--accent); stroke-width: 2.2; }
+#edges.focus path:not(.on) { opacity: .08; }
+.group-title { margin: 18px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--muted); }
+.sec { background: var(--band); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px 10px;
+  margin: 0 0 10px; }
+.sec .sec { background: var(--panel); margin: 8px 0 0; }
+.sec > .head { display: flex; gap: 8px; align-items: baseline; cursor: pointer; flex-wrap: wrap; }
+.sec > .head b { font-size: 13px; }
+.sec > .head .w { color: var(--muted); font-size: 11.5px; }
+.sec > .head .w.over { color: var(--warn); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.chip { position: relative; max-width: 230px; padding: 4px 8px 4px 8px; border: 1px solid var(--border);
+  border-radius: 7px; background: var(--chip); cursor: pointer; font-size: 12px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.chip.figure, .chip.table { border-color: var(--fig); border-width: 1.5px; }
+.chip.notmain { border-color: var(--si); }
+.chip.abstract { font-style: italic; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+.dot.error { background: var(--err); } .dot.warn { background: var(--warn); } .dot.info { background: var(--info); }
+.dot.todo { background: var(--todo); border-radius: 1px; }
+.has-error { box-shadow: inset 3px 0 0 var(--err); }
+.has-warn { box-shadow: inset 3px 0 0 var(--warn); }
+.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dim { opacity: .28; }
+.hidden { display: none !important; }
+aside { position: sticky; top: 52px; flex: 0 0 340px; max-height: calc(100vh - 52px); overflow: auto;
+  padding: 16px; border-left: 1px solid var(--border); background: var(--panel); }
+aside h2 { font-size: 14px; margin: 0 0 4px; }
+aside .sub { color: var(--muted); margin-bottom: 10px; }
+aside h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 4px; }
+aside ul { margin: 0; padding-left: 16px; }
+aside li { margin: 2px 0; }
+aside a { color: var(--accent); cursor: pointer; text-decoration: none; }
+aside pre { white-space: pre-wrap; background: var(--bg); padding: 6px 8px; border-radius: 6px; margin: 0; font: inherit; }
+.empty { color: var(--muted); }
+@media (max-width: 900px) {
+  main { flex-direction: column; }
+  aside { position: static; flex: none; width: 100%; max-height: none; border-left: 0; border-top: 1px solid var(--border); }
+  #canvas { width: 100%; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">PaperGraph</h1>
+  <span class="meta" id="meta"></span>
+  <input type="search" id="q" placeholder="Filter by words, label or id">
+  <label><input type="checkbox" id="issues"> only findings &amp; todos</label>
+  <button id="reload" title="Reload after a sync">Reload</button>
+  <div class="legend">
+    <span><i style="background:var(--chip);border:1px solid var(--border)"></i>paragraph</span>
+    <span><i style="border:1.5px solid var(--fig)"></i>figure/table</span>
+    <span><i style="border:1px solid var(--si)"></i>SI</span>
+    <span><span class="dot error"></span>error</span>
+    <span><span class="dot warn"></span>warning</span>
+    <span><span class="dot todo"></span>todo</span>
+    <span>— ref &nbsp;┄ SI mention</span>
+  </div>
+</header>
+<main>
+  <div id="canvas"><svg id="edges"></svg><div id="tree"></div></div>
+  <aside id="detail"><p class="empty">Click a paragraph, figure or section heading to see its references, findings, todos and your note.</p></aside>
+</main>
+<script>
+"use strict";
+let G = null, byId = new Map(), out = new Map(), inc = new Map(), elOf = new Map(), selected = null;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function worst(n) {
+  const sev = n.findings.map((f) => f.severity);
+  return sev.includes("error") ? "error" : sev.includes("warn") ? "warn" : sev.length ? "info" : null;
+}
+function badges(n) {
+  const w = worst(n);
+  return (w ? `<span class="dot ${w}"></span>` : "") + (n.todos.length ? `<span class="dot todo"></span>` : "");
+}
+function chip(n) {
+  const d = document.createElement("div");
+  const w = worst(n);
+  d.className = `chip ${n.kind}${n.main ? "" : " notmain"}${w === "error" ? " has-error" : w === "warn" ? " has-warn" : ""}`;
+  const label = n.kind === "paragraph" ? `¶ ${n.title}` : n.title;
+  d.innerHTML = badges(n) + esc(label);
+  d.title = `${n.id} · ${n.file}:${n.line ?? ""}`;
+  d.dataset.id = n.id;
+  d.onclick = (e) => { e.stopPropagation(); select(n.id); };
+  elOf.set(n.id, d);
+  return d;
+}
+function section(n, kids) {
+  const box = document.createElement("div");
+  box.className = "sec";
+  box.dataset.id = n.id;
+  const head = document.createElement("div");
+  head.className = "head";
+  const over = n.target && n.total_words > n.target;
+  const words = n.target ? `${n.total_words} / ${n.target} words` : `${n.total_words} words`;
+  head.innerHTML = `${badges(n)}<b>${esc(n.title)}</b><span class="w${over ? " over" : ""}">${words}${n.label ? " · " + esc(n.label) : ""}</span>`;
+  head.onclick = (e) => { e.stopPropagation(); select(n.id); };
+  box.appendChild(head);
+  elOf.set(n.id, head);
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  for (const k of kids(n.id)) {
+    if (k.kind === "section") {
+      if (chips.childElementCount) box.appendChild(chips.cloneNode(false)); // keep order visible
+      box.appendChild(section(k, kids));
+    } else {
+      let last = box.lastElementChild;
+      if (!last || !last.classList.contains("chips")) { last = document.createElement("div"); last.className = "chips"; box.appendChild(last); }
+      last.appendChild(chip(k));
+    }
+  }
+  return box;
+}
+function build() {
+  byId = new Map(G.nodes.map((n) => [n.id, n]));
+  out = new Map(); inc = new Map(); elOf = new Map();
+  for (const e of G.edges) {
+    (out.get(e.source) || out.set(e.source, []).get(e.source)).push(e);
+    (inc.get(e.target) || inc.set(e.target, []).get(e.target)).push(e);
+  }
+  const children = new Map();
+  for (const n of G.nodes) if (n.parent) (children.get(n.parent) || children.set(n.parent, []).get(n.parent)).push(n);
+  const kids = (id) => children.get(id) || [];
+  const tree = $("#tree");
+  tree.innerHTML = "";
+  const roots = G.nodes.filter((n) => !n.parent);
+  const groups = [["Paper", roots.filter((n) => n.main)], ["Supporting Information", roots.filter((n) => !n.main)]];
+  for (const [name, list] of groups) {
+    if (!list.length) continue;
+    const h = document.createElement("div");
+    h.className = "group-title";
+    h.textContent = name;
+    tree.appendChild(h);
+    let loose = null;
+    for (const n of list) {
+      if (n.kind === "section") { loose = null; tree.appendChild(section(n, kids)); }
+      else {
+        if (!loose) { loose = document.createElement("div"); loose.className = "chips"; tree.appendChild(loose); }
+        loose.appendChild(chip(n));
+      }
+    }
+  }
+  $("#title").textContent = `PaperGraph · ${G.paper}`;
+  const nf = G.nodes.reduce((a, n) => a + n.findings.length, 0), nt = G.nodes.reduce((a, n) => a + n.todos.length, 0);
+  $("#meta").textContent = `${G.sha} · ${G.nodes.length} nodes · ${G.edges.length} links · ${nf} findings · ${nt} todos`;
+  applyFilter();
+  if (selected && byId.has(selected)) select(selected); else { selected = null; drawEdges(); }
+}
+function center(el, box) {
+  const r = el.getBoundingClientRect();
+  return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2];
+}
+function drawEdges() {
+  const svg = $("#edges"), canvas = $("#canvas"), box = canvas.getBoundingClientRect();
+  svg.setAttribute("width", canvas.scrollWidth);
+  svg.setAttribute("height", canvas.scrollHeight);
+  const on = selected ? new Set([...(out.get(selected) || []), ...(inc.get(selected) || [])]) : new Set();
+  let html = "";
+  for (const e of G.edges) {
+    const a = elOf.get(e.source), b = elOf.get(e.target);
+    if (!a || !b || a.closest(".hidden") || b.closest(".hidden")) continue;
+    const [x1, y1] = center(a, box), [x2, y2] = center(b, box);
+    const dy = Math.max(30, Math.abs(y2 - y1) / 2), dx = (x2 - x1) / 4;
+    html += `<path class="${e.kind}${on.has(e) ? " on" : ""}" d="M${x1},${y1} C${x1 + dx},${y1 + (y2 > y1 ? dy : -dy)} ${x2 - dx},${y2 + (y2 > y1 ? -dy : dy)} ${x2},${y2}"/>`;
+  }
+  svg.innerHTML = html;
+  svg.classList.toggle("focus", !!selected);
+}
+function link(id) {
+  const n = byId.get(id);
+  return n ? `<a data-go="${esc(id)}">${esc(n.kind === "paragraph" ? "¶ " + n.title : n.title)}</a>` : esc(id);
+}
+function select(id) {
+  selected = id;
+  const n = byId.get(id);
+  const near = new Set([id, ...(out.get(id) || []).map((e) => e.target), ...(inc.get(id) || []).map((e) => e.source)]);
+  for (const [nid, el] of elOf) {
+    el.classList.toggle("sel", nid === id);
+    el.classList.toggle("dim", !near.has(nid) && !(el.classList.contains("head")));
+  }
+  const loc = `${n.file}:${n.line ?? "?"}${n.line_end && n.line_end !== n.line ? "–" + n.line_end : ""}`;
+  const words = n.kind === "section" ? `${n.total_words} words (own ${n.words})${n.target ? ", target " + n.target : ""}` : `${n.words} words`;
+  let h = `<h2>${esc(n.kind === "paragraph" ? "¶ " + n.title : n.title)}</h2><div class="sub">${esc(n.id)} · ${esc(n.kind)} · ${esc(loc)} · ${words}${n.label ? " · " + esc(n.label) : ""}</div>`;
+  if (n.path) h += `<div class="sub">vault: ${esc(n.path)}</div>`;
+  const list = (title, items, f) => items.length ? `<h3>${title}</h3><ul>${items.map((x) => `<li>${f(x)}</li>`).join("")}</ul>` : "";
+  h += list("Findings", n.findings, (f) => `<span class="dot ${esc(f.severity)}"></span>${esc(f.rule)} · line ${esc(f.line)}<br>${esc(f.message)}`);
+  h += list("Todos", n.todos, (t) => `<span class="dot todo"></span>${esc(t.state)} · line ${esc(t.line)}<br>${esc(t.text)}`);
+  h += list("Refers to", out.get(id) || [], (e) => `${link(e.target)}${e.kind === "si" ? " (SI)" : ""}`);
+  h += list("Referenced by", inc.get(id) || [], (e) => link(e.source));
+  if (n.cites.length) h += `<h3>Cites</h3><div>${n.cites.map(esc).join(", ")}</div>`;
+  if (n.kind === "section") {
+    const kids = G.nodes.filter((k) => k.parent === id && k.kind === "section");
+    h += list("Subsections", kids, (k) => link(k.id));
+  }
+  h += `<h3>Your note</h3>${n.note ? `<pre>${esc(n.note)}</pre>` : `<div class="empty">${n.path ? "none — write it under “## Notes” in " + esc(n.path) : "notes live on section and figure notes"}</div>`}`;
+  $("#detail").innerHTML = h;
+  drawEdges();
+}
+function clearSel() {
+  selected = null;
+  for (const el of elOf.values()) el.classList.remove("sel", "dim");
+  $("#detail").innerHTML = `<p class="empty">Click a paragraph, figure or section heading to see its references, findings, todos and your note.</p>`;
+  drawEdges();
+}
+function applyFilter() {
+  const q = $("#q").value.trim().toLowerCase(), issues = $("#issues").checked;
+  for (const [id, el] of elOf) {
+    if (!el.classList.contains("chip")) continue;
+    const n = byId.get(id);
+    const hit = !q || [n.title, n.label, n.id, ...n.cites].some((s) => String(s ?? "").toLowerCase().includes(q));
+    const iss = !issues || n.findings.length || n.todos.length;
+    el.classList.toggle("hidden", !(hit && iss));
+  }
+  drawEdges();
+}
+async function load() {
+  const r = await fetch("api/graph", {cache: "no-store"});
+  G = await r.json();
+  build();
+}
+document.addEventListener("click", (e) => {
+  const go = e.target.closest("[data-go]");
+  if (go) { select(go.dataset.go); elOf.get(go.dataset.go)?.scrollIntoView({block: "center", behavior: "smooth"}); return; }
+  if (!e.target.closest("aside") && !e.target.closest("header")) clearSel();
+});
+$("#q").addEventListener("input", applyFilter);
+$("#issues").addEventListener("change", applyFilter);
+$("#reload").addEventListener("click", load);
+window.addEventListener("resize", () => G && drawEdges());
+load().catch((e) => { $("#tree").innerHTML = `<p class="empty">Could not load the graph: ${esc(e)}</p>`; });
+</script>
+</body>
+</html>
