@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from papergraph.gitmirror import CommitInfo
+from papergraph.store import apply_snapshot
+from papergraph.texparse import ParsedDoc
 from papergraph.textnorm import text_hash
 
 STALE_MARKER = "\n\n<!-- papergraph: an older edit of this note follows -->\n\n"
@@ -37,6 +40,13 @@ class SetWordTarget:
 class SetSectionMode:
     section_id: str
     mode: str  # observe | suggest | live
+
+
+@dataclass(frozen=True)
+class SyncSnapshot:
+    commit: CommitInfo
+    docs: tuple[ParsedDoc, ...]
+    bib_keys: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -100,16 +110,31 @@ def _set_section_mode(conn: sqlite3.Connection, cmd: SetSectionMode, seq: int) -
     return _upsert_setting(conn, cmd.section_id, "mode", cmd.mode)
 
 
+def _sync_snapshot(conn: sqlite3.Connection, cmd: SyncSnapshot, seq: int) -> tuple[str, str | None]:
+    if conn.execute("SELECT 1 FROM snapshots WHERE sha=?", (cmd.commit.sha,)).fetchone():
+        return "noop", "known sha"
+    apply_snapshot(conn, seq, cmd)
+    return "applied", None
+
+
 HANDLERS: dict[type, Handler] = {
     SetNote: _set_note,
     DismissFinding: _dismiss_finding,
     SetWordTarget: _set_word_target,
     SetSectionMode: _set_section_mode,
+    SyncSnapshot: _sync_snapshot,
 }
 
 # Event payload per command type; the default is dataclasses.asdict. Never paper text.
 PAYLOADS: dict[type, Callable[[Any], dict]] = {
     SetNote: lambda c: {"owner_id": c.owner_id, "len": len(c.body), "base_hash": c.base_hash},
+    SyncSnapshot: lambda c: {
+        "sha": c.commit.sha,
+        "files": [d.file for d in c.docs],
+        "sections": sum(len(d.sections) for d in c.docs),
+        "blocks": sum(len(d.blocks) for d in c.docs),
+        "sentences": sum(len(b.sentences) for d in c.docs for b in d.blocks),
+    },
 }
 
 
