@@ -1,0 +1,43 @@
+\documentclass{article}
+\usepackage{todonotes}
+\newcommand{\TODO}[1]{\textbf{TODO:} #1}
+\begin{document}
+\noindent\normalsize{
+% Abstract goes here.
+}
+\footnotetext{\TODO{add ORCID}}
+\section{Introduction}
+Clustering groups similar frames. Kim et al.\ \cite{kim2020} used density. % \TODO{check Kim}
+We show two results in Section~\ref{sec:results}.
+
+\section{Methods}\label{sec:methods}
+The distance is
+\begin{equation}\label{eq:d}
+d = a + b,
+\end{equation}
+where $a$ is 1.34 units. LDA finds discriminant directions \cite{fisher1936, kim2020}.
+
+% \subsection{Old system}\label{sec:old}
+% The old run had 35 clusters, see Figure~\ref{fig:old}.
+% \TODO{restore old system}
+
+\section{Results}\label{sec:results}
+\subsection{Peptides}\label{sec:pep}
+The peptide set has 614 isomers (Figure~\ref{fig:pep}). Details are in Figure~S2.
+
+\begin{figure}
+% src: a/plot.py
+\includegraphics{figures/pep.pdf}
+\caption{Peptide map. Colours mark clusters.}\label{fig:pep}
+\end{figure}
+
+\subsection{Catalyst}
+The catalyst run gives two states \TODO{add DOI}.
+
+\section{Conclusion}\label{sec:conclusion}
+Peptides cluster cleanly \TODO{cite data}.
+
+\section*{Acknowledgements}
+% TODO: funder name
+We thank the cluster team \TODO{grant number}.
+\end{document}

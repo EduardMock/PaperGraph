@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "papergraph"
+version = "0.1.0"
+description = "Keeps a graph of a LaTeX paper in an Obsidian vault"
+requires-python = ">=3.12"
+dependencies = ["pylatexenc", "rapidfuzz"]
+
+[project.scripts]
+papergraph = "papergraph.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["acceptance: real-paper tests (need state/fixtures/, run with -m acceptance)"]
+addopts = "-m 'not acceptance'"
