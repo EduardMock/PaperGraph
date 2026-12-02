@@ -54,3 +54,15 @@ def test_banner_and_commented_figure():
 
 def test_bib_keys(mini_dir):
     assert parse_bib_keys((mini_dir / "references.bib").read_text()) == {"kim2020", "fisher1936", "unused2001"}
+
+
+def test_newcommand_in_body_not_todo():
+    d = parse_tex("\\section{A}\n\\newcommand{\\x}{\\todo{a}}\nText here.\n", "m.tex")
+    assert extract_todos(d) == []
+
+
+def test_dormant_run_crosses_blank_and_punctuation_lines():
+    src = ("\\section{A}\nText.\n\n% line one is here ok\n%\n% line three is here ok\n% }\n"
+           "% more words in this line\n\nAfter.\n")
+    d = extract_dormant(parse_tex(src, "m.tex"))
+    assert [(x.line_start, x.line_end) for x in d] == [(4, 8)]

@@ -148,14 +148,24 @@ def extract_todos(doc: ParsedDoc) -> list[Todo]:
 def extract_dormant(doc: ParsedDoc) -> list[Dormant]:
     runs: list[list[Comment]] = []
     cur: list[Comment] = []
+    last_seen = 0  # last line of the open run, banner lines included
     for c in _body_comments(doc):
-        if not c.full_line or _BANNER.match(c.text):
-            cur = []  # trailing comments and banner lines end a run
-        elif cur and c.line == cur[-1].line + 1:
-            cur.append(c)
-        else:
+        if not c.full_line:
+            cur = []  # a trailing comment ends the run
+        elif cur and c.line != last_seen + 1:
+            cur = []  # a non-comment line ended it
+        if not c.full_line:
+            continue
+        if _BANNER.match(c.text):
+            if cur:
+                last_seen = c.line  # skipped: the run goes on across it
+            continue
+        if not cur:
             cur = [c]
             runs.append(cur)
+        else:
+            cur.append(c)
+        last_seen = c.line
     out: list[Dormant] = []
     for run in runs:
         lines = [c.text[1:] if c.text.startswith(" ") else c.text for c in run]
