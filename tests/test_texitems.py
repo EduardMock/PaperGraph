@@ -1,0 +1,56 @@
+from collections import Counter
+
+import pytest
+
+from papergraph.texitems import extract_dormant, extract_refs, extract_todos, parse_bib_keys
+from papergraph.texparse import parse_tex
+
+
+@pytest.fixture
+def doc(mini_dir):
+    return parse_tex((mini_dir / "main.tex").read_text(), "main.tex", abstract_macro="normalsize")
+
+
+def test_todo_states(doc):
+    todos = extract_todos(doc)
+    assert Counter(t.state for t in todos) == {"live": 4, "dormant": 2, "plain": 1}
+    assert [t.text for t in todos if t.state == "live"] == ["add ORCID", "add DOI", "cite data", "grant number"]
+    assert [t.text for t in todos if t.state == "plain"] == ["funder name"]
+
+
+def test_newcommand_not_todo(doc):
+    assert all(t.line != 3 for t in extract_todos(doc))
+
+
+def test_pg_id():
+    d = parse_tex("\\section{A}\nText \\todo[inline]{PG-a12f: move this}.\n", "m.tex")
+    assert extract_todos(d)[0].pg_id == "PG-a12f"
+
+
+def test_refs(doc):
+    assert [(r.kind, r.target) for r in extract_refs(doc)] == [
+        ("cite", "kim2020"), ("ref", "sec:results"), ("cite", "fisher1936"), ("cite", "kim2020"),
+        ("ref", "fig:pep"), ("si", "Figure S2")]
+
+
+def test_split_line_ref():
+    d = parse_tex("\\section{A}\nSee Figure~\\ref{\n  fig:x}.\n", "m.tex")
+    assert extract_refs(d)[0].target == "fig:x"
+
+
+def test_dormant(doc):
+    d = extract_dormant(doc)
+    assert len(d) == 1 and (d[0].line_start, d[0].line_end) == (20, 22)
+    assert d[0].headings == ["Old system"] and d[0].labels == ["sec:old"] and "35 clusters" in d[0].text
+
+
+def test_banner_and_commented_figure():
+    src = ("\\section{A}\n%%%%%%%%%%%%\n%%% BLOCK %%%\nText.\n\n"
+           "% \\begin{figure}\n% % src: old/plot.py\n% \\includegraphics{old.pdf}\n% \\end{figure}\n")
+    d = parse_tex(src, "m.tex")
+    assert d.floats == [] and extract_todos(d) == []
+    assert [x.line_start for x in extract_dormant(d)] == [6]
+
+
+def test_bib_keys(mini_dir):
+    assert parse_bib_keys((mini_dir / "references.bib").read_text()) == {"kim2020", "fisher1936", "unused2001"}
