@@ -1,0 +1,51 @@
+from collections import Counter
+
+from papergraph.commands import DismissFinding, execute
+from papergraph.lint import fingerprint, lint_docs, record_findings
+from papergraph.texparse import parse_tex
+
+BIB = frozenset({"kim2020", "fisher1936", "unused2001"})
+
+
+def test_mini_findings(mini_dir):
+    d = parse_tex((mini_dir / "main.tex").read_text(), "main.tex", abstract_macro="normalsize")
+    si = parse_tex((mini_dir / "SI.tex").read_text(), "SI.tex")
+    assert Counter(f.rule for f in lint_docs([d, si], BIB)) == {"abstract-empty": 1, "section-unlabelled": 2}
+
+
+def test_splice_detected(mini_dir):
+    d = parse_tex((mini_dir / "spliced.tex").read_text(), "spliced.tex")
+    got = {(f.rule, f.line) for f in lint_docs([d], BIB)}
+    assert {("brace-unbalanced", 6), ("cite-key-outside-cite", 6), ("para-truncated", 4), ("word-repeated", 6)} <= got
+
+
+def test_dormant_ref_silent(mini_dir):
+    d = parse_tex((mini_dir / "main.tex").read_text(), "main.tex", abstract_macro="normalsize")
+    assert not [f for f in lint_docs([d], BIB) if f.rule == "ref-unknown-label"]      # \ref{fig:old} is commented
+
+
+def test_unknown_cite_and_ref():
+    d = parse_tex("\\section{A}\\label{a}\nSee \\cite{nokey} and \\ref{nolabel}.\n", "m.tex")
+    assert {f.rule for f in lint_docs([d], BIB)} == {"cite-unknown-key", "ref-unknown-label"}
+
+
+def test_word_budget():
+    d = parse_tex("\\section{A}\\label{sec:a}\nOne two three four five.\n", "m.tex")
+    assert [f.rule for f in lint_docs([d], BIB, word_targets={"sec-a": 3})] == ["word-budget"]
+
+
+def test_fp_stable_under_line_shift(mini_dir):
+    t = (mini_dir / "spliced.tex").read_text()
+    fp = lambda src: {fingerprint(f) for f in lint_docs([parse_tex(src, "spliced.tex")], BIB)}
+    assert fp(t) == fp(t.replace("\\begin{document}", "\\begin{document}\n\n"))
+
+
+def test_dismissed_stays_and_resolved(conn, mini_dir):
+    fs = lint_docs([parse_tex((mini_dir / "spliced.tex").read_text(), "spliced.tex")], BIB)
+    record_findings(conn, 1, fs)
+    fp0 = fingerprint(fs[0]); execute(conn, DismissFinding(fp0, "known"), "edm", "cli")
+    record_findings(conn, 2, fs)
+    assert conn.execute("SELECT status FROM findings WHERE fp=?", (fp0,)).fetchone()[0] == "dismissed"
+    record_findings(conn, 3, [])
+    assert conn.execute("SELECT count(*) FROM findings WHERE status='open'").fetchone()[0] == 0
+    assert conn.execute("SELECT status FROM findings WHERE fp=?", (fp0,)).fetchone()[0] == "dismissed"

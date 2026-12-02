@@ -1,0 +1,171 @@
+"""Damage and lint findings over parsed documents, and their persistence."""
+from __future__ import annotations
+
+import hashlib
+import re
+import sqlite3
+from dataclasses import dataclass
+from typing import Sequence
+
+from papergraph.sentences import DISPLAY_ENVS
+from papergraph.store import slugify
+from papergraph.texitems import extract_refs
+from papergraph.texlex import Span, brace_errors, line_of
+from papergraph.texparse import ParsedDoc
+from papergraph.textnorm import count_words, text_hash, to_plain
+
+OVERSIZE = 3000
+MIN_KEY_LEN = 6
+
+_CITE_CMD = re.compile(r"\\cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{[^{}]*\}")
+_LABEL = re.compile(r"\\label\s*\{([^{}\n]*)\}")
+_REPEAT = re.compile(r"\b(\w{3,})\s+\1\b", re.IGNORECASE)
+_TRAIL_TODO = re.compile(r"\\(?:todo|TODO)\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*$")
+_TRAIL_DISPLAY = re.compile(
+    r"\\begin\s*\{(" + "|".join(re.escape(e) for e in sorted(DISPLAY_ENVS)) + r")\}.*\\end\s*\{\1\}\s*$"
+    r"|\\\[.*\\\]\s*$|\$\$.*\$\$\s*$",
+    re.S,
+)
+_ENDS = ".?!:"
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule: str
+    severity: str  # error | warn | info
+    file: str
+    line: int
+    message: str
+    key: str  # content-based (label, title or block hash), never a line number
+
+
+def fingerprint(f: Finding) -> str:
+    return hashlib.sha256(f"{f.rule}|{f.file}|{f.key}".encode("utf-8")).hexdigest()[:12]
+
+
+def _blank_cites(text: str) -> str:
+    return _CITE_CMD.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def _truncated(text: str) -> bool:
+    text = text.rstrip()
+    while True:
+        new = _TRAIL_TODO.sub("", text).rstrip()
+        new = _TRAIL_DISPLAY.sub("", new).rstrip()
+        if new == text:
+            break
+        text = new
+    return bool(text) and text[-1] not in _ENDS
+
+
+def lint_docs(docs: Sequence[ParsedDoc], bib_keys: frozenset[str],
+              word_targets: dict[str, int] | None = None) -> list[Finding]:
+    out: list[Finding] = []
+    seen: set[str] = set()
+
+    def add(rule: str, severity: str, doc: ParsedDoc, line: int, message: str, key: str) -> None:
+        f = Finding(rule, severity, doc.file, line, message, key)
+        fp = fingerprint(f)
+        if fp not in seen:
+            seen.add(fp)
+            out.append(f)
+
+    all_labels = {label for d in docs for label in d.labels}
+    long_keys = sorted(k for k in bib_keys if len(k) >= MIN_KEY_LEN)
+    ref_targets = {r.target for d in docs for r in extract_refs(d) if r.kind == "ref"}
+    label_files: dict[str, int] = {}
+
+    for di, doc in enumerate(docs):
+        lx = doc.lex
+        m = lx.masked
+        for b in doc.blocks:
+            text = m[b.span.start:b.span.end]
+            if b.kind == "paragraph":
+                bkey = text_hash(text)
+                errs = brace_errors(m, b.span)
+                if errs:
+                    add("brace-unbalanced", "error", doc, line_of(lx, errs[0][0]),
+                        "Unbalanced brace in paragraph", bkey)
+                blanked = _blank_cites(text)
+                hits = [(blanked.find(k), k) for k in long_keys if k in blanked]
+                if hits:
+                    idx, k = min(hits)
+                    add("cite-key-outside-cite", "error", doc, line_of(lx, b.span.start + idx),
+                        f"Citation key {k} appears outside a cite command", k)
+                if _truncated(text):
+                    add("para-truncated", "warn", doc, b.line_end, "Paragraph looks truncated", bkey)
+                if len(text) > OVERSIZE:
+                    add("para-oversize", "warn", doc, b.line_end,
+                        f"Paragraph longer than {OVERSIZE} characters", bkey)
+            pm = _REPEAT.search(to_plain(text))
+            if pm:
+                word = pm.group(1).lower()
+                raw = re.search(r"\b" + re.escape(word) + r"\s+" + re.escape(word) + r"\b", text, re.IGNORECASE)
+                line = line_of(lx, b.span.start + raw.start()) if raw else b.line_start
+                add("word-repeated", "info", doc, line, f"Word '{word}' repeated", f"{text_hash(text)}|{word}")
+            if b.kind == "abstract" and not b.sentences:
+                add("abstract-empty", "warn", doc, b.line_start, "Abstract has no sentence", "abstract")
+
+        for r in extract_refs(doc):
+            if r.kind == "cite" and r.target not in bib_keys:
+                add("cite-unknown-key", "error", doc, r.line, f"Unknown citation key {r.target}", r.target)
+            elif r.kind == "ref" and r.target not in all_labels:
+                add("ref-unknown-label", "error", doc, r.line, f"Unknown label {r.target}", r.target)
+
+        for lm in _LABEL.finditer(m, doc.body.start, doc.body.end):
+            label = lm.group(1).strip()
+            label_files[label] = label_files.get(label, 0) + 1
+            if label_files[label] == 2:
+                add("label-duplicate", "error", doc, line_of(lx, lm.start()), f"Label {label} defined twice", label)
+
+        for si, s in enumerate(doc.sections):
+            slug = slugify(s.label, s.title)
+            if s.starred:
+                continue
+            if s.label is None:
+                add("section-unlabelled", "info", doc, s.line, f"Section '{s.title}' has no label", slug)
+            has_para = any(b.kind == "paragraph" and b.section == si for b in doc.blocks)
+            has_sub = any(o.parent == si for o in doc.sections)
+            if not has_para and not has_sub:
+                add("section-empty", "warn", doc, s.line, f"Section '{s.title}' is empty", slug)
+
+        if word_targets:
+            for si, s in enumerate(doc.sections):
+                slug = slugify(s.label, s.title)
+                target = word_targets.get(slug)
+                if target is None:
+                    continue
+                words = sum(count_words(m[b.span.start:b.span.end]) for b in doc.blocks
+                            if b.section == si and b.kind in ("paragraph", "abstract"))
+                if words > target:
+                    add("word-budget", "info", doc, s.line, f"Section has {words} words, target {target}", slug)
+
+        if di == 0:
+            for fl in doc.floats:
+                if fl.label and fl.label not in ref_targets:
+                    add("float-unreferenced", "warn", doc, fl.line, f"{fl.kind} {fl.label} is never referenced",
+                        fl.label)
+    return out
+
+
+def record_findings(conn: sqlite3.Connection, snapshot_id: int, findings: list[Finding]) -> None:
+    """Upsert findings by fingerprint; dismissed ones never change, unseen open ones resolve."""
+    current: dict[str, Finding] = {}
+    for f in findings:
+        current.setdefault(fingerprint(f), f)
+    known = {row[0]: row[1] for row in conn.execute("SELECT fp, status FROM findings")}
+    for fp, f in current.items():
+        status = known.get(fp)
+        if status is None:
+            conn.execute(
+                "INSERT INTO findings(fp, rule, severity, file, line, message, first_snapshot, last_snapshot, status) "
+                "VALUES(?,?,?,?,?,?,?,?, 'open')",
+                (fp, f.rule, f.severity, f.file, f.line, f.message, snapshot_id, snapshot_id))
+        elif status != "dismissed":
+            conn.execute(
+                "UPDATE findings SET status='open', severity=?, file=?, line=?, message=?, last_snapshot=? WHERE fp=?",
+                (f.severity, f.file, f.line, f.message, snapshot_id, fp))
+    for fp, status in known.items():
+        if status == "open" and fp not in current:
+            conn.execute("UPDATE findings SET status='resolved' WHERE fp=?", (fp,))
+    conn.commit()
