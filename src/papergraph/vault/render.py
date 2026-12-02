@@ -9,6 +9,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterable
+from pathlib import PurePosixPath
 
 from papergraph.config import PaperConfig
 from papergraph.store import current_snapshot
@@ -23,7 +24,7 @@ _ENV = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}")
 _REF_CMD = re.compile(r"\\(?:cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|label)\*?\s*\{[^{}]*\}")
 _YAML_SPECIAL = re.compile(r"[:#\[\]{},&*!|>'\"%@`]")
 _YAML_PLAIN_WORDS = {"", "true", "false", "yes", "no", "on", "off", "null", "~"}
-_NUMBERISH = re.compile(r"^[-+.\d][\d._eE+-]*$")
+_NUMBERISH = re.compile(r"^(?:[-+.\d][\d._eE+-]*|[-+]?0[xXoObB][0-9a-fA-F_]+|[-+]?\.(?:inf|nan))$", re.I)
 _REPORTS = (("check", "Check"), ("todos", "Todos"), ("dormant", "Dormant"), ("words", "Words"))
 
 
@@ -60,7 +61,7 @@ class _Quoted(str):
 
 
 def _quote(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
 def _yaml(value: object) -> str:
@@ -76,7 +77,7 @@ def _yaml(value: object) -> str:
         return "[" + ", ".join(_yaml(v) for v in value) + "]"
     s = str(value)
     if (_YAML_SPECIAL.search(s) or s.lower() in _YAML_PLAIN_WORDS or _NUMBERISH.match(s)
-            or s != s.strip() or s.startswith(("-", "?"))):
+            or s != s.strip() or "\n" in s or s.startswith(("-", "?"))):
         return _quote(s)
     return s
 
@@ -98,6 +99,38 @@ def _with_notes(lines: list[str], body: str | None) -> str:
     return out + (body + "\n" if body else "")
 
 
+def note_path(unit: sqlite3.Row, main: str) -> str | None:
+    """Vault path of a section or float note; units outside the main file are prefixed with the file stem."""
+    if unit["kind"] == "section":
+        folder = "sections"
+    elif unit["kind"] in _FLOAT_KINDS:
+        folder = "figures"
+    else:
+        return None
+    if not unit["slug"]:
+        return None
+    prefix = "" if unit["file"] == main else PurePosixPath(unit["file"]).stem + "-"
+    return f"{folder}/{prefix}{unit['slug']}.md"
+
+
+def _note_owners(units: list[sqlite3.Row], notes: dict[str, str], main: str) -> dict[str, sqlite3.Row]:
+    """Path -> unit for every note to render: live units (in the given order) win a path, then
+    retired units with a non-empty note, most recently retired first."""
+    live = [r for r in units if r["retired_snapshot"] is None]
+    retired = [r for r in units if r["retired_snapshot"] is not None and (notes.get(r["id"]) or "").strip()]
+    retired.sort(key=lambda r: (-r["retired_snapshot"], r["id"]))
+    out: dict[str, sqlite3.Row] = {}
+    for r in live + retired:
+        path = note_path(r, main)
+        if path is not None:
+            out.setdefault(path, r)
+    return out
+
+
+def _link(path: str, alias: str) -> str:
+    return f"[[{path.removesuffix('.md')}|{alias}]]"
+
+
 # ---------------------------------------------------------------- database view
 
 class _View:
@@ -115,7 +148,10 @@ class _View:
         for r in self.live:
             if r["parent_id"] is not None:
                 self.children.setdefault(r["parent_id"], []).append(r)
-        self.by_label = {r["label"]: r for r in self.live if r["label"]}
+        self.by_label: dict[str, list[sqlite3.Row]] = {}
+        for r in self.live:
+            if r["label"]:
+                self.by_label.setdefault(r["label"], []).append(r)
         self.sentence_unit = {r["id"]: r["unit_id"] for r in conn.execute(
             "SELECT id, unit_id FROM sentences WHERE retired_snapshot IS NULL")}
         sent_ord = {r["id"]: r["ord"] for r in conn.execute(
@@ -134,30 +170,33 @@ class _View:
         self.sha = snap["sha"][:7] if snap is not None else ""
 
     def rendered(self, kinds: tuple[str, ...]) -> list[sqlite3.Row]:
-        """Live units of these kinds, then retired ones that carry a non-empty note; one per slug."""
-        out, seen = [], set()
-        live = [r for r in self.live if r["kind"] in kinds]
-        retired = [r for r in self.by_id.values() if r["kind"] in kinds and r["retired_snapshot"] is not None
-                   and (self.notes.get(r["id"]) or "").strip()]
-        retired.sort(key=lambda r: (-r["retired_snapshot"], r["id"]))  # the most recently retired wins a slug
-        for r in live + retired:
-            if r["slug"] and r["slug"] not in seen:
-                seen.add(r["slug"])
-                out.append(r)
-        return out
+        rows = [r for r in self.by_id.values() if r["kind"] in kinds]
+        return list(_note_owners(rows, self.notes, self.paper.main).values())
+
+    def path(self, r: sqlite3.Row) -> str | None:
+        return note_path(r, self.paper.main)
+
+    def resolve(self, label: str, from_file: str) -> sqlite3.Row | None:
+        """The live unit with this label: same file first, then the main file, then any."""
+        cands = self.by_label.get(label, [])
+        for pick in ([c for c in cands if c["file"] == from_file],
+                     [c for c in cands if c["file"] == self.paper.main], cands):
+            if pick:
+                return pick[0]
+        return None
 
     def section_title(self, uid: str | None) -> str:
         r = self.by_id.get(uid) if uid else None
         return _plain(r["title"]) if r is not None and r["title"] else ""
 
     def section_link(self, r: sqlite3.Row) -> str:
-        return f"[[sections/{r['slug']}|{_plain(r['title']) or r['slug']}]]"
+        return _link(self.path(r), _plain(r["title"]) or r["slug"])
 
     def float_name(self, r: sqlite3.Row) -> str:
         return f"{_FLOAT_NAME.get(r['kind'], 'Figure')} {r['label'] or r['slug']}"
 
     def float_link(self, r: sqlite3.Row) -> str:
-        return f"[[figures/{r['slug']}|{self.float_name(r)}]]"
+        return _link(self.path(r), self.float_name(r))
 
     def word_target(self, uid: str) -> int | None:
         s = self.settings.get(uid)
@@ -167,11 +206,11 @@ class _View:
         s = self.settings.get(uid)
         return s["mode"] if s is not None and s["mode"] else self.paper.default_mode
 
-    def ref_text(self, ref: sqlite3.Row) -> str:
+    def ref_text(self, ref: sqlite3.Row, from_file: str) -> str:
         if ref["kind"] == "cite":
             return f"cite:{ref['target']}"
         if ref["kind"] == "ref":
-            target = self.by_label.get(ref["target"])
+            target = self.resolve(ref["target"], from_file)
             if target is not None and target["kind"] in _FLOAT_KINDS:
                 return self.float_link(target)
             if target is not None and target["kind"] == "section":
@@ -181,7 +220,7 @@ class _View:
 
     def paragraph_line(self, p: sqlite3.Row) -> str:
         parts = [p["id"], f"{p['words']} words", _first_words(p["text_plain"])]
-        refs = list(dict.fromkeys(self.ref_text(r) for r in self.unit_refs.get(p["id"], [])))
+        refs = list(dict.fromkeys(self.ref_text(r, p["file"]) for r in self.unit_refs.get(p["id"], [])))
         return "- " + " · ".join(x for x in parts + refs if x)
 
 
@@ -255,8 +294,10 @@ def _figure(v: _View, f: sqlite3.Row) -> str:
     users = []
     if live and f["label"]:
         for uid, refs in v.unit_refs.items():
-            if any(r["kind"] == "ref" and r["target"] == f["label"] for r in refs) and uid in v.by_id:
-                users.append(v.by_id[uid])
+            u = v.by_id.get(uid)
+            if u is not None and any(r["kind"] == "ref" and r["target"] == f["label"]
+                                     and (v.resolve(r["target"], u["file"]) or {"id": None})["id"] == f["id"] for r in refs):
+                users.append(u)
     users.sort(key=lambda r: (r["file"] != v.paper.main, r["file"], r["ord"], r["id"]))
     if users:
         lines += ["", "## Referenced by", ""]
@@ -324,9 +365,9 @@ def render_vault(conn: sqlite3.Connection, paper: PaperConfig) -> dict[str, str]
     sections = v.rendered(("section",))
     files = {f"0_{paper.key}.md": _index(v, sections)}
     for s in sections:
-        files[f"sections/{s['slug']}.md"] = _section(v, s)
+        files[v.path(s)] = _section(v, s)
     for f in v.rendered(_FLOAT_KINDS):
-        files[f"figures/{f['slug']}.md"] = _figure(v, f)
+        files[v.path(f)] = _figure(v, f)
     files["reports/check.md"] = _check(v)
     files["reports/todos.md"] = _todos(v)
     files["reports/dormant.md"] = _dormant(v)
@@ -341,19 +382,22 @@ def split_notes(content: str) -> tuple[str, str]:
     end = i + len(NOTES_MARKER)
     if content.startswith("\n", end):
         end += 1
-    return content[:end], content[end:].rstrip()
+    return content[:end], content[end:].strip()
 
 
-def owner_of(path: str, conn: sqlite3.Connection) -> str | None:
-    m = re.fullmatch(r"(sections|figures)/([^/]+)\.md", path)
-    if m is None:
-        return None
-    kinds = ("section",) if m.group(1) == "sections" else _FLOAT_KINDS
-    marks = ",".join("?" * len(kinds))
-    row = conn.execute(
-        f"SELECT u.id FROM units u LEFT JOIN notes n ON n.owner_id = u.id "
-        f"WHERE u.slug=? AND u.kind IN ({marks}) "
-        f"AND (u.retired_snapshot IS NULL OR TRIM(COALESCE(n.body, '')) != '') "
-        f"ORDER BY u.retired_snapshot IS NOT NULL, u.retired_snapshot DESC, u.id LIMIT 1",
-        (m.group(2), *kinds)).fetchone()
-    return row[0] if row is not None else None
+def owner_of(path: str, conn: sqlite3.Connection, main: str | None = None) -> str | None:
+    """Unit id whose note renders at path, by the same rule as render_vault.
+
+    main is the paper's main file; when omitted it is the file of the first unit ever created
+    (the store allocates ids in document order with the main file first).
+    """
+    if main is None:
+        row = conn.execute("SELECT file FROM units ORDER BY id LIMIT 1").fetchone()
+        if row is None:
+            return None
+        main = row[0]
+    notes = {r[0]: r[1] for r in conn.execute("SELECT owner_id, body FROM notes")}
+    rows = conn.execute("SELECT * FROM units WHERE kind IN ('section', 'figure', 'table')").fetchall()
+    rows.sort(key=lambda r: (r["file"] != main, r["file"], r["ord"], r["id"]))
+    owner = _note_owners(rows, notes, main).get(path)
+    return owner["id"] if owner is not None else None

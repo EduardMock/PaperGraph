@@ -1,7 +1,10 @@
 from helpers import snap
+from papergraph.commands import SyncSnapshot
+from papergraph.gitmirror import CommitInfo
+from papergraph.texparse import parse_tex
 from papergraph.commands import SetNote, execute
 from papergraph.store import current_units
-from papergraph.vault.render import NOTES_MARKER, owner_of, render_vault, split_notes
+from papergraph.vault.render import NOTES_MARKER, _yaml, owner_of, render_vault, split_notes
 
 
 def test_file_set(synced, paper):
@@ -13,9 +16,31 @@ def test_file_set(synced, paper):
 def test_deterministic(synced, paper):
     assert render_vault(synced, paper) == render_vault(synced, paper)
 
+FORBIDDEN = ("- [ ]", "$$", "\\[", "\\\\", "\\frac", "\\label{", "\\begin{", "\\cite{", "\\ref{")
+
+
 def test_no_forbidden_text(synced, paper):
     for content in render_vault(synced, paper).values():
-        assert "- [ ]" not in content and "\\begin{" not in content and "\\cite{" not in content and "\\ref{" not in content
+        assert not [f for f in FORBIDDEN if f in content]
+
+
+MATH_PARA = ("Clustering groups similar frames. Kim et al.\\ \\cite{kim2020} used density. % \\TODO{check Kim}\n"
+             "We show two results in Section~\\ref{sec:results}.\n\n"
+             "$x$ C--N \\AA{} $$E = mc^2$$ then \\[ x = \\frac{a}{b} \\\\ y = 2 \\] and\n"
+             "\\begin{align}\\label{eq:al} a &= b \\\\ c &= d \\end{align} done.\n")
+
+
+def test_display_math_never_rendered(synced, paper, mini_dir):
+    text = (mini_dir / "main.tex").read_text()
+    head = "Clustering groups similar frames. Kim et al.\\ \\cite{kim2020} used density. % \\TODO{check Kim}\n" \
+           "We show two results in Section~\\ref{sec:results}.\n"
+    assert head in text
+    snap(synced, text.replace(head, MATH_PARA), "a2", "a1")
+    files = render_vault(synced, paper)
+    for content in files.values():
+        assert not [f for f in FORBIDDEN if f in content]
+    intro = files["sections/introduction.md"]
+    assert "$x$ C–N Å [equation] then [equation] and [equation]…" in intro
 
 def test_only_eight_words(synced, paper):
     assert "Clustering groups similar frames. Kim et al. used…" in render_vault(synced, paper)["sections/introduction.md"]
@@ -66,3 +91,35 @@ def test_frontmatter_and_links(synced, paper):
     assert "[[sections/sec-pep|Peptides]]" in files["figures/fig-pep.md"]
     assert pep.endswith("## Notes\n" + NOTES_MARKER + "\n")
     assert all("## Notes" not in c for p, c in files.items() if p.startswith("reports/"))
+
+
+def test_si_and_main_do_not_collide(conn, paper):
+    body = ("\\section{Methods}\\label{sec:methods}\nWe use Figure~\\ref{fig:a} here.\n\n"
+            "\\begin{figure}\n\\includegraphics{a.pdf}\n\\caption{A map.}\\label{fig:a}\n\\end{figure}\n")
+    doc = lambda name: parse_tex("\\documentclass{article}\n\\begin{document}\n" + body + "\\end{document}\n",
+                                 name, abstract_macro="normalsize")
+    execute(conn, SyncSnapshot(CommitInfo("b1", None, "a", "node", "2026-12-02T10:00:00Z", "m"),
+                               (doc("main.tex"), doc("SI.tex")), frozenset()), "system", "system")
+    secs = {u["file"]: u["id"] for u in current_units(conn, "section")}
+    figs = {u["file"]: u["id"] for u in current_units(conn, "figure")}
+    execute(conn, SetNote(secs["SI.tex"], "si note", None), "edm", "cli")
+    files = render_vault(conn, paper)
+    assert {"sections/sec-methods.md", "sections/SI-sec-methods.md", "figures/fig-a.md", "figures/SI-fig-a.md"} <= set(files)
+    assert split_notes(files["sections/SI-sec-methods.md"])[1] == "si note"
+    assert split_notes(files["sections/sec-methods.md"])[1] == ""
+    assert "[[figures/SI-fig-a|Figure fig:a]]" in files["sections/SI-sec-methods.md"]
+    assert "[[figures/fig-a|Figure fig:a]]" in files["sections/sec-methods.md"]
+    assert "[[sections/SI-sec-methods|Methods]]" in files["figures/SI-fig-a.md"]
+    assert "[[sections/sec-methods|Methods]]" not in files["figures/SI-fig-a.md"]
+    for path, uid in (("sections/sec-methods.md", secs["main.tex"]), ("sections/SI-sec-methods.md", secs["SI.tex"]),
+                      ("figures/fig-a.md", figs["main.tex"]), ("figures/SI-fig-a.md", figs["SI.tex"])):
+        assert owner_of(path, conn) == uid and owner_of(path, conn, "main.tex") == uid
+
+
+def test_split_notes_strips_both_ends():
+    assert split_notes("x\n" + NOTES_MARKER + "\n\n  body\n\n")[1] == "body"
+
+
+def test_yaml_quoting():
+    assert [_yaml(v) for v in ("0x1F", "1e3", "123", "a\nb", "plain", "sec:pep")] == \
+        ['"0x1F"', '"1e3"', '"123"', '"a\\nb"', "plain", '"sec:pep"']

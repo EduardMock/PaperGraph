@@ -12,3 +12,9 @@ def test_to_plain():
 
 def test_count_words():
     assert count_words(r"The 614 isomers \cite{a} --- are $x$ fine.") == 6
+
+
+def test_to_plain_display_math():
+    out = to_plain(r"$x$ C--N \AA{} $$E = mc^2$$ then \[ x = \frac{a}{b} \\ y \] and "
+                   r"\begin{align*} a &= b \\ c &= d \end{align*} R\&D \textbf{bold} {x}.")
+    assert out == "$x$ C–N Å [equation] then [equation] and [equation] R&D bold x."

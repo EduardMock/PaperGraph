@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 
 from pylatexenc.latex2text import LatexNodes2Text
@@ -10,6 +11,16 @@ _WS = re.compile(r"\s+")
 _REFS = re.compile(r"\\(?:cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|label)\*?(?:\s*\[[^\]]*\])*\s*\{[^{}]*\}")
 _CMD_ARG_FALLBACK = re.compile(r"\\[a-zA-Z]+\*?")
 _CONTROL_SPACE = re.compile(r"\\\s")
+_DISPLAY_ENVS = "equation|align|gather|multline|eqnarray|displaymath"
+_DISPLAY_MATH = re.compile(
+    r"\$\$.*?\$\$|\\\[.*?\\\]"
+    r"|\\begin\s*\{(" + _DISPLAY_ENVS + r")(\*?)\}.*?\\end\s*\{\1\2\}", re.S)
+_INLINE_MATH = re.compile(r"(\$[^$]+\$)")
+_LEFTOVER = re.compile(r"\\\\|\\[A-Za-z@]+\*?|\\.|[&{}]")
+_AMP = "\ue000"  # stands in for an escaped ampersand while alignment marks are removed
+EQUATION = "[equation]"
+
+logging.getLogger("pylatexenc").setLevel(logging.ERROR)
 
 
 def normalize(tex: str) -> str:
@@ -20,14 +31,21 @@ def text_hash(tex: str) -> str:
     return hashlib.sha256(normalize(tex).encode("utf-8")).hexdigest()
 
 
+def _clean(text: str) -> str:
+    """Remove leftover commands, line breaks, alignment marks and braces outside inline math."""
+    parts = _INLINE_MATH.split(text)
+    return "".join(p if i % 2 else _LEFTOVER.sub(" ", p) for i, p in enumerate(parts))
+
+
 def to_plain(tex: str) -> str:
-    stripped = _REFS.sub("", tex).replace("~", " ")
+    """Plain text of a LaTeX fragment: display math becomes [equation], inline $...$ is kept verbatim."""
+    stripped = _REFS.sub("", tex).replace("~", " ").replace("\\&", _AMP)
+    stripped = _DISPLAY_MATH.sub(f" {EQUATION} ", stripped)
     try:
         out = LatexNodes2Text(math_mode="verbatim").latex_to_text(stripped)
     except Exception:
         out = _CMD_ARG_FALLBACK.sub("", _CONTROL_SPACE.sub(" ", stripped))
-        out = out.replace("{", "").replace("}", "")
-    return normalize(out)
+    return normalize(_clean(out).replace(_AMP, "&"))
 
 
 def count_words(tex: str) -> int:
