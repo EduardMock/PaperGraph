@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 260" role="img" aria-label="PaperGraph">
+  <title>PaperGraph</title>
+  <rect width="1280" height="260" fill="#131210"/>
+  <g transform="translate(410 86)">
+    <rect width="88" height="88" rx="21" fill="#ece7dc"/>
+    <path d="M30 67V22l30 12.3L30 46.6" fill="none" stroke="#1b1a17" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="30" cy="67" r="6.9" fill="#1b1a17"/><circle cx="30" cy="22" r="6.9" fill="#1b1a17"/><circle cx="30" cy="46.6" r="6.9" fill="#1b1a17"/>
+    <circle cx="60" cy="34.3" r="8.5" fill="#e4572e"/>
+  </g>
+  <text x="524" y="154" font-family="Georgia, 'Times New Roman', serif" font-size="72" letter-spacing="-1.6" fill="#ece7dc">PaperGraph</text>
+</svg>

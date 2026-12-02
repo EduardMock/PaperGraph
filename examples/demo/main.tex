@@ -1,0 +1,73 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{todonotes}
+\newcommand{\tool}{SeedSort}
+\newcommand{\TODO}[1]{\textbf{TODO:} #1}
+\title{\tool{}: sorting seeds by shape with a flatbed scanner}
+\begin{document}
+\maketitle
+\begin{abstract}
+% The abstract is still to be written.
+\end{abstract}
+
+\section{Introduction}
+Seed banks sort millions of seeds by hand every year \cite{okafor2019}. Manual sorting is slow, and two curators often disagree on the same tray \cite{lindqvist2021}.
+Image-based sorting has been tried before, but most systems need a camera rig that small seed banks cannot afford \cite{okafor2019, marchetti2020}.
+
+A flatbed scanner is cheap and gives even lighting. Earlier work used scanners only to count seeds \cite{lindqvist2021}. Whether a scanner image carries enough shape information to tell species apart is still open.
+
+Here we present \tool{}, a tool that sorts seeds by shape from one scan. We show in Section~\ref{sec:results} that it separates six bean species and that its errors follow seed size.
+
+\section{Method}\label{sec:method}
+\tool{} works in three steps, shown in Figure~\ref{fig:pipeline}. A scan is cut into single seeds, each seed outline is turned into a shape descriptor, and the descriptors are clustered.
+
+\begin{figure}
+% src: figures/make_pipeline.py
+\includegraphics{figures/pipeline}
+\caption{The three steps of \tool{}. A scan is segmented, each outline is described, and the descriptors are clustered.}\label{fig:pipeline}
+\end{figure}
+
+\subsection{Shape descriptor}\label{sec:descriptor}
+Each outline is resampled to 128 points and described by its elliptic Fourier coefficients \cite{kuhl1982}. We keep the first 12 harmonics, which
+\begin{equation}\label{eq:harmonics}
+E(n) = \sum_{k=1}^{n} \left(a_k^2 + b_k^2 + c_k^2 + d_k^2\right)
+\end{equation}
+shows to hold 99\% of the outline energy. Linear discriminant analysis could reduce the descriptor further \cite{fisher1936}.
+
+\subsection{Clustering}
+The descriptors are clustered with a density-based method, so the number of species does not have to be known \cite{marchetti2020}. Seeds in sparse regions are left unassigned.
+
+% \subsection{Colour}
+% We also tried the mean colour of each seed. It did not help for beans,
+% see Figure~\ref{fig:colour}. \TODO{decide whether to report this}
+
+\section{Results}\label{sec:results}
+\subsection{Six bean species}\label{sec:beans}
+We scanned 2400 seeds of six bean species. \tool{} puts 94\% of them into the right cluster (Figure~\ref{fig:confusion}). The two kidney bean varieties are confused most often.
+
+\begin{figure}
+% src: figures/make_confusion.py
+\includegraphics{figures/confusion}
+\caption{Confusion between the six species. Rows are the true species and columns the assigned cluster.}\label{fig:confusion}
+\end{figure}
+
+\subsection{Effect of seed size}
+Errors rise for seeds shorter than 4~mm. At that size the outline has fewer than 60 pixels, and the higher harmonics are noise \TODO{add the size plot}.
+
+\begin{figure}
+\includegraphics{figures/sizes}
+\caption{Error rate against seed length.}\label{fig:sizes}
+\end{figure}
+
+\section{Discussion}
+The scanner gives enough shape information for beans. We scanned 2380 seeds in under an hour, which is faster than any curator. Details of the scanner settings are in Figure~S1.
+
+\section{Conclusion}\label{sec:conclusion}
+\tool{} sorts bean seeds by shape from a single flatbed scan and needs no camera rig.
+
+\section*{Acknowledgements}
+% TODO: name the seed bank
+We thank the curators who labelled the trays \TODO{grant number}.
+
+\bibliography{references}
+\end{document}

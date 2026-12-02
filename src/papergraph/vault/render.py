@@ -20,6 +20,8 @@ NOTES_MARKER = "<!-- papergraph: everything below this line is kept on regenerat
 
 _FLOAT_KINDS = ("figure", "table")
 _FLOAT_NAME = {"figure": "Figure", "table": "Table"}
+_BLOCK_KINDS = ("paragraph", "abstract")              # the atomic units: one note each
+NOTE_KINDS = ("section",) + _BLOCK_KINDS + _FLOAT_KINDS  # every unit that is a node of the graph
 _ENV = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}")
 _REF_CMD = re.compile(r"\\(?:cite[a-zA-Z]*|ref|cref|Cref|eqref|autoref|label)\*?\s*\{[^{}]*\}")
 _YAML_SPECIAL = re.compile(r"[:#\[\]{},&*!|>'\"%@`]")
@@ -105,6 +107,8 @@ def note_path(unit: sqlite3.Row, main: str) -> str | None:
         folder = "sections"
     elif unit["kind"] in _FLOAT_KINDS:
         folder = "figures"
+    elif unit["kind"] in _BLOCK_KINDS:
+        return f"paragraphs/{unit['id']}.md"   # ids are unique across files and never reused
     else:
         return None
     if not unit["slug"]:
@@ -169,7 +173,7 @@ class _View:
             self.unit_refs.setdefault(uid, []).append(ref)
         self.todos = conn.execute("SELECT * FROM todos ORDER BY file, line, id").fetchall()
         self.dormant = conn.execute("SELECT * FROM dormant ORDER BY file, line_start, id").fetchall()
-        owners = _note_owners([r for r in rows if r["kind"] == "section" or r["kind"] in _FLOAT_KINDS],
+        owners = _note_owners([r for r in rows if r["kind"] in NOTE_KINDS],
                               self.notes, paper.main)
         self.paths = {r["id"]: p for p, r in owners.items()}
         self.findings = conn.execute(
@@ -181,6 +185,7 @@ class _View:
             self.links = conn.execute("SELECT id, src, dst, label FROM user_links ORDER BY id").fetchall()
         except sqlite3.OperationalError:   # a database from before these tables
             self.flags, self.links = [], []
+        self.flag_of = {f["owner_id"]: f["flag"] for f in self.flags}
 
     def rendered(self, kinds: tuple[str, ...]) -> list[sqlite3.Row]:
         return [self.by_id[uid] for uid in self.paths if self.by_id[uid]["kind"] in kinds]
@@ -236,8 +241,36 @@ class _View:
             return f"ref:{ref['target']}"
         return _safe(ref["target"])
 
+    def unit_link(self, u: sqlite3.Row) -> str:
+        """Wikilink to the note of any unit that has one; its id otherwise."""
+        if u["kind"] == "section" and u["slug"]:
+            return self.section_link(u)
+        if u["kind"] in _FLOAT_KINDS and u["slug"]:
+            return self.float_link(u)
+        path = self.path(u)
+        return _link(path, u["id"]) if path else u["id"]
+
+    def marks(self, uid: str) -> list[str]:
+        """The user's links of one unit, as a section of its note."""
+        mine = [k for k in self.links if uid in (k["src"], k["dst"])]
+        if not mine:
+            return []
+        out = ["", "## Links", ""]
+        for k in mine:
+            other = self.by_id.get(k["dst"] if k["src"] == uid else k["src"])
+            if other is None:
+                continue
+            arrow = "→" if k["src"] == uid else "←"
+            out.append(f"- {arrow} {self.unit_link(other)}" + (f" · {_safe(k['label'])}" if k["label"] else ""))
+        return out
+
+    def flag_tags(self, uid: str, base: str) -> list[tuple[str, object]]:
+        """Frontmatter entries for the flag; the tag lets Obsidian's graph colour notes by flag."""
+        flag = self.flag_of.get(uid)
+        return [("flag", flag), ("tags", [base] + ([f"flag/{flag}"] if flag else []))]
+
     def paragraph_line(self, p: sqlite3.Row) -> str:
-        parts = [p["id"], f"{p['words']} words", _first_words(p["text_plain"])]
+        parts = [self.unit_link(p), f"{p['words']} words", _first_words(p["text_plain"])]
         refs = list(dict.fromkeys(self.ref_text(r, p["file"]) for r in self.unit_refs.get(p["id"], [])))
         return "- " + " · ".join(x for x in parts + refs if x)
 
@@ -270,7 +303,7 @@ def _section(v: _View, s: sqlite3.Row) -> str:
         ("type", "paper-section"), ("paper", v.paper.key), ("id", s["id"]), ("label", s["label"]),
         ("status", "active" if live else "removed"), ("words", s["words"]),
         ("word_target", v.word_target(s["id"])), ("mode", v.mode(s["id"])),
-        ("tags", ["papergraph/section"]), ("generated", True)])
+        *v.flag_tags(s["id"], "papergraph/section"), ("generated", True)])
     lines += ["", f"# {_plain(s['title']) or s['slug']}"]
     nav = []
     parent = v.by_id.get(s["parent_id"]) if s["parent_id"] else None
@@ -288,13 +321,36 @@ def _section(v: _View, s: sqlite3.Row) -> str:
     paras = [k for k in kids if k["kind"] == "paragraph"]
     if paras:
         lines += ["", "## Paragraphs", ""] + [v.paragraph_line(p) for p in paras]
-    return _with_notes(lines, v.notes.get(s["id"]))
+    return _with_notes(lines + v.marks(s["id"]), v.notes.get(s["id"]))
+
+
+def _paragraph(v: _View, p: sqlite3.Row) -> str:
+    """One atomic unit: where it sits, what it points at, the user's marks and notes. Never its text
+    beyond the first words."""
+    live = p["retired_snapshot"] is None
+    lines = _frontmatter([
+        ("type", "paper-paragraph"), ("paper", v.paper.key), ("id", p["id"]), ("kind", p["kind"]),
+        ("status", "active" if live else "removed"), ("words", p["words"]),
+        *v.flag_tags(p["id"], "papergraph/paragraph"), ("generated", True)])
+    lines += ["", f"# {'Abstract' if p['kind'] == 'abstract' else '¶ ' + (_first_words(p['text_plain']) or p['id'])}", ""]
+    section = v.by_id.get(p["parent_id"]) if p["parent_id"] else None
+    if section is not None and section["slug"]:
+        lines.append(f"Section: {v.section_link(section)}")
+    refs = list(dict.fromkeys(v.ref_text(r, p["file"]) for r in v.unit_refs.get(p["id"], []))) if live else []
+    points = [r for r in refs if not r.startswith("cite:")]
+    cites = [r for r in refs if r.startswith("cite:")]
+    if points:
+        lines.append("Refers to: " + " · ".join(points))
+    if cites:
+        lines.append("Cites: " + " · ".join(cites))
+    return _with_notes(lines + v.marks(p["id"]), v.notes.get(p["id"]))
 
 
 def _figure(v: _View, f: sqlite3.Row) -> str:
     live = f["retired_snapshot"] is None
     lines = _frontmatter([("type", "paper-figure"), ("paper", v.paper.key), ("id", f["id"]), ("label", f["label"]),
-                          ("status", "active" if live else "removed"), ("generated", True)])
+                          ("status", "active" if live else "removed"),
+                          *v.flag_tags(f["id"], "papergraph/figure"), ("generated", True)])
     lines += ["", f"# {v.float_name(f)}", ""]
     section = v.by_id.get(f["parent_id"]) if f["parent_id"] else None
     if section is not None and section["slug"]:
@@ -322,8 +378,8 @@ def _figure(v: _View, f: sqlite3.Row) -> str:
         for u in users:
             sec = v.by_id.get(u["parent_id"]) if u["parent_id"] else None
             where = v.section_link(sec) if sec is not None and sec["slug"] else ""
-            lines.append("- " + " · ".join(x for x in (where, u["id"]) if x))
-    return _with_notes(lines, v.notes.get(f["id"]))
+            lines.append("- " + " · ".join(x for x in (where, v.unit_link(u)) if x))
+    return _with_notes(lines + v.marks(f["id"]), v.notes.get(f["id"]))
 
 
 # ---------------------------------------------------------------- reports
@@ -409,6 +465,8 @@ def render_vault(conn: sqlite3.Connection, paper: PaperConfig) -> dict[str, str]
         files[v.path(s)] = _section(v, s)
     for f in v.rendered(_FLOAT_KINDS):
         files[v.path(f)] = _figure(v, f)
+    for b in v.rendered(_BLOCK_KINDS):
+        files[v.path(b)] = _paragraph(v, b)
     files["reports/check.md"] = _check(v)
     files["reports/todos.md"] = _todos(v)
     files["reports/dormant.md"] = _dormant(v)
@@ -430,7 +488,7 @@ def split_notes(content: str) -> tuple[str, str]:
 def owner_of(path: str, conn: sqlite3.Connection, main: str) -> str | None:
     """Unit id whose note renders at path, by the same rule as render_vault; main is the paper's main file."""
     notes = {r[0]: r[1] for r in conn.execute("SELECT owner_id, body FROM notes")}
-    rows = conn.execute("SELECT * FROM units WHERE kind IN ('section', 'figure', 'table')").fetchall()
+    rows = conn.execute(f"SELECT * FROM units WHERE kind IN ({','.join('?' * len(NOTE_KINDS))})", NOTE_KINDS).fetchall()
     rows.sort(key=lambda r: (r["file"] != main, r["file"], r["ord"], r["id"]))
     owner = _note_owners(rows, notes, main).get(path)
     return owner["id"] if owner is not None else None

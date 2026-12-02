@@ -120,6 +120,15 @@ def parse_tex(source: str, file: str, abstract_macro: str | None = None) -> Pars
             trimmed = _trim(m, inner)
             blocks.append(block("abstract", trimmed or inner, split_sentences(m, inner, source), None))
 
+    else:   # the standard environment, anywhere before the first heading
+        limit = headings[0][0] if headings else body.end
+        am = re.compile(r"\\begin\s*\{abstract\}").search(m, body.start, limit)
+        if am:
+            end = re.compile(r"\\end\s*\{abstract\}").search(m, am.end(), limit)
+            inner = Span(am.end(), end.start() if end else limit)
+            trimmed = _trim(m, inner)
+            blocks.append(block("abstract", trimmed or inner, split_sentences(m, inner, source), None))
+
     for fi, (*_, cap) in enumerate(raw_floats):
         if cap is not None:
             blocks.append(block("caption", cap, split_sentences(m, cap, source), fi))
