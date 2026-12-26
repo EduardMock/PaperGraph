@@ -3,7 +3,7 @@
 # `papergraph` reads ./config.toml, or the file named by --config or $PAPERGRAPH_CONFIG.
 
 state_dir = "state"                      # mirrors, databases, caches; relative to this file
-vaults_root = "/path/to/obsidian"        # one vault per paper is created here: <vaults_root>/PaperGraph-<key>
+vaults_root = "/path/to/obsidian"        # one vault per paper is created here: <vaults_root>/PaperGraph-<key>; a real path, no symbolic links
 
 # Optional, all read-only. Leave them out if you do not use Zotero.
 # zotero_dir = "/home/you/Zotero"                      # holds zotero.sqlite and better-bibtex.sqlite
@@ -18,7 +18,17 @@ branch = "main"                          # Overleaf uses "main" or "master"
 main = "main.tex"
 si = "SI.tex"                            # optional: the supporting information file
 # abstract_macro = "normalsize"          # only if the abstract is the argument of a macro instead of \begin{abstract}
-default_mode = "observe"                 # observe: the paper is never written to
+default_mode = "observe"                 # observe: nothing is written to the paper on its own
+# Only for `papergraph build`, which writes your vault edits back (README, "Rewrite the paper from the vault"):
+# work_clone = "/path/to/work/clone"     # a clone on `branch` whose origin is a bare repository on this machine
+# build_cmd = ["latexmk", "-pdf", "-interaction=nonstopmode", "-halt-on-error", "main.tex"]   # LaTeX check; optional
+# build_timeout = 300                    # seconds
+# Optional: refresh a search index of the vault after a sync or a build that changed it. {vault} is the vault folder.
+# These are the two scripts of the claude-obsidian plugin (Python 3.10 or newer, no model is called):
+# index_cmd = ["sh", "-c", 'PY="/path/to/env/bin/python"; S="/path/to/claude-obsidian/scripts"; "$PY" "$S/contextual-prefix.py" --vault "$0" --all --no-llm && "$PY" "$S/bm25-index.py" --vault "$0" build', "{vault}"]
+# Optional: the style that the report wiki/reports/phrases.md compares with (`papergraph corpus build` makes the folder):
+# style_corpus = "/path/to/style-corpus/my-style"
+# style = "my-style"                       # only needed when the corpus has more than one profile
 
 [paper.word_targets]                     # optional: words allowed per section, by section slug
 # introduction = 900

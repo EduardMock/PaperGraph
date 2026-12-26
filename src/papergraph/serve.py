@@ -24,28 +24,13 @@ from papergraph.config import Config, PaperConfig
 from papergraph.gitmirror import Mirror
 from papergraph.literature import Library, parse_bib, short_authors
 from papergraph.preview import image, resolve_graphic, table_rows
+from papergraph.query import citations, graph
 from papergraph.store import current_snapshot
 from papergraph.texlex import lex
-from papergraph.textnorm import text_hash
 from papergraph.vaultview import OWN_DIR, list_vault, read_note
-from papergraph.vault.render import _FLOAT_KINDS, _first_words, _plain, _safe, _View, section_name
+from papergraph.vault.render import _FLOAT_KINDS, _safe, _View
 
-_SI = re.compile(r"^(Figure|Table) S(\d+)$")
-_SHOWN = ("section", "abstract", "paragraph") + _FLOAT_KINDS
 DEFAULT_PORT = 8770
-
-
-def _owner(units: list[sqlite3.Row], file: str | None, line: int | None) -> str | None:
-    """The innermost shown unit of `file` whose line range covers `line`."""
-    best = None
-    for u in units:
-        if u["file"] != file or line is None or u["line_start"] is None:
-            continue
-        if u["line_start"] <= line <= (u["line_end"] or u["line_start"]):
-            if best is None or (u["line_end"] - u["line_start"]) < (best["line_end"] - best["line_start"]):
-                best = u
-    return best["id"] if best is not None else None
-
 
 Action = Callable[[dict], "tuple[str, str | None]"]
 _MAX_BODY = 500_000
@@ -58,116 +43,25 @@ def _user() -> str:
         return ""
 
 
-def _caption_floats(v: _View) -> dict[str, str]:
-    floats = [u for u in v.live if u["kind"] in _FLOAT_KINDS]
-    out: dict[str, str] = {}
-    for c in (u for u in v.live if u["kind"] == "caption"):
-        for f in floats:
-            if f["file"] == c["file"] and f["start_off"] <= c["start_off"] < f["end_off"]:
-                out[c["id"]] = f["id"]
-    return out
-
-
-def _annotations(conn: sqlite3.Connection) -> tuple[dict[str, str], list[dict]]:
-    """The user's flags and links; empty for a database opened before those tables existed."""
-    try:
-        flags = {r["owner_id"]: r["flag"] for r in conn.execute("SELECT owner_id, flag FROM flags")}
-        links = [dict(r) for r in conn.execute("SELECT id, src, dst, label FROM user_links ORDER BY id")]
-    except sqlite3.OperationalError:
-        return {}, []
-    return flags, links
-
-
 def graph_data(conn: sqlite3.Connection, paper: PaperConfig, vault: str | None = None,
                editable: bool = False, vault_path: str | None = None) -> dict:
-    """Nodes (sections, abstract, paragraphs, floats) and edges (\\ref and SI mentions) of the
-    current snapshot, with findings, todos and notes attached to the unit they sit in."""
-    v = _View(conn, paper)
-    shown = [u for u in v.live if u["kind"] in _SHOWN]
-    ids = {u["id"] for u in shown}
-    floats = [u for u in v.live if u["kind"] in _FLOAT_KINDS]
-    caption_float = _caption_floats(v)   # captions carry the refs of their float
-    si_floats: dict[tuple[str, int], str] = {}
-    for kind in _FLOAT_KINDS:
-        sis = [f for f in floats if not v.is_main(f["file"]) and f["kind"] == kind]
-        for n, f in enumerate(sis, 1):
-            si_floats[(kind, n)] = f["id"]
-
-    nodes: dict[str, dict] = {}
-    for u in shown:
-        if u["kind"] == "section":
-            title = section_name(u["title"])
-        elif u["kind"] in _FLOAT_KINDS:
-            title = v.float_name(u)
-        elif u["kind"] == "abstract":
-            title = "Abstract"
-        else:
-            title = _first_words(u["text_plain"])
-        parent = u["parent_id"]
-        nodes[u["id"]] = {
-            "id": u["id"], "kind": u["kind"], "file": u["file"], "main": v.is_main(u["file"]),
-            "parent": parent if parent in ids else None, "level": u["level"], "label": u["label"],
-            "title": title, "line": u["line_start"], "line_end": u["line_end"], "words": u["words"] or 0,
-            "total_words": v.total_words(u["id"]) if u["kind"] == "section" else None,
-            "target": v.word_target(u["id"]) if u["kind"] == "section" else None,
-            "path": v.path(u),
-            "note": (v.notes.get(u["id"]) or "").strip(), "findings": [], "todos": [], "cites": [], "flag": None,
-            "note_hash": text_hash(v.notes[u["id"]]) if u["id"] in v.notes else None,
-            "images": len(json.loads(u["extra"] or "{}").get("graphics") or []) if u["kind"] in _FLOAT_KINDS else 0,
-        }
-
-    edges: dict[tuple[str, str, str], dict] = {}
-    for uid, refs in v.unit_refs.items():
-        src = caption_float.get(uid, uid)
-        if src not in nodes:
-            continue
-        for r in refs:
-            dst = None
-            if r["kind"] == "cite":
-                if r["target"] not in nodes[src]["cites"]:
-                    nodes[src]["cites"].append(r["target"])
-                continue
-            if r["kind"] == "ref":
-                t = v.resolve(r["target"], nodes[src]["file"])
-                dst = t["id"] if t is not None else None
-            elif r["kind"] == "si":
-                m = _SI.match(r["target"])
-                if m:
-                    dst = si_floats.get((m.group(1).lower(), int(m.group(2))))
-            if dst in nodes and dst != src:
-                edges.setdefault((src, dst, r["kind"]), {"source": src, "target": dst, "kind": r["kind"]})
-
-    for f in v.findings:
-        if f["status"] != "open":
-            continue
-        uid = f["unit_id"] if f["unit_id"] in nodes else _owner(shown, f["file"], f["line"])
-        if uid in nodes:
-            nodes[uid]["findings"].append({"rule": f["rule"], "severity": f["severity"],
-                                           "line": f["line"], "message": f["message"]})
-    for t in v.todos:
-        uid = _owner(shown, t["file"], t["line"])
-        if uid in nodes:
-            nodes[uid]["todos"].append({"state": t["state"], "line": t["line"], "text": _plain(t["text"])})
-
-    flags, links = _annotations(conn)
-    for uid, flag in flags.items():
-        if uid in nodes:
-            nodes[uid]["flag"] = flag
-    return {"paper": paper.key, "sha": v.sha, "main": paper.main, "vault": vault, "vault_path": vault_path, "editable": editable,
+    """The graph of the paper with what the page needs to edit and to mount the vault."""
+    return {**graph(conn, paper), "vault": vault, "vault_path": vault_path, "editable": editable,
             "server_user": _user(),   # for the mount command the page suggests
-            "flags": list(FLAGS), "links": [k for k in links if k["src"] in nodes and k["dst"] in nodes],
-            "nodes": list(nodes.values()), "edges": list(edges.values())}
+            "flags": list(FLAGS)}
 
 
-def unit_data(conn: sqlite3.Connection, paper: PaperConfig, uid: str, mirror: Mirror | None = None) -> dict | None:
+def panel_data(conn: sqlite3.Connection, paper: PaperConfig, uid: str, mirror: Mirror | None = None) -> dict | None:
     """Everything the detail panel shows for one unit: full plain text, and for a float its full
-    caption, its image list and, for a table, the parsed rows. None for an unknown or retired id."""
+    caption, its image list and, for a table, the parsed rows; for an equation its LaTeX. None for an unknown or retired id."""
     u = conn.execute("SELECT * FROM units WHERE id = ? AND retired_snapshot IS NULL", (uid,)).fetchone()
     if u is None:
         return None
-    out: dict = {"id": uid, "kind": u["kind"], "text": "", "caption": "", "images": 0, "rows": [], "src": None}
+    out: dict = {"id": uid, "kind": u["kind"], "text": "", "caption": "", "images": 0, "rows": [], "src": None, "tex": ""}
     if u["kind"] in ("paragraph", "abstract"):
         out["text"] = _safe(u["text_plain"])
+    if u["kind"] == "equation":
+        out["tex"] = json.loads(u["extra"])["raw"]
     if u["kind"] in _FLOAT_KINDS:
         cap = conn.execute(
             "SELECT text_plain FROM units WHERE kind = 'caption' AND retired_snapshot IS NULL AND file = ? "
@@ -225,26 +119,7 @@ def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror
                 pass
     for k, text in (meta.get("items") or {}).items():
         bib.setdefault(k, {"type": "bibitem", "title": text})
-    caption_float, shown = _caption_floats(v), {u["id"] for u in v.live if u["kind"] in _SHOWN}
-    texts = {r["id"]: r["text_plain"] for r in conn.execute(
-        "SELECT id, text_plain FROM sentences WHERE retired_snapshot IS NULL")}
-
-    def top_section(uid: str) -> str:
-        u = v.by_id.get(uid)
-        while u is not None and u["parent_id"] in v.by_id:
-            u = v.by_id[u["parent_id"]]
-        return _plain(u["title"]) if u is not None and u["kind"] == "section" and u["title"] else ""
-
-    contexts: dict[str, list[dict]] = {}
-    for r in conn.execute("SELECT target, sentence_id FROM refs WHERE kind='cite' ORDER BY id"):
-        uid = v.sentence_unit.get(r["sentence_id"], r["sentence_id"])
-        uid = caption_float.get(uid, uid)
-        if uid not in shown:
-            continue
-        ctx = {"unit": uid, "section": top_section(uid), "main": v.is_main(v.by_id[uid]["file"]),
-               "sentence": _safe(texts.get(r["sentence_id"], ""))}
-        if ctx not in contexts.setdefault(r["target"], []):
-            contexts[r["target"]].append(ctx)
+    contexts = citations(conn, v)
     keys = set(bib) | set(contexts)
     items = library.items(keys) if library is not None else {}
     indexed = library.indexed() if library is not None else set()
@@ -262,7 +137,7 @@ def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror
 
 def web_actions(cfg: Config, key: str) -> dict[str, Action]:
     """The edits the page may make; each goes through the command layer under the sync lock."""
-    from papergraph.sync import edit_note, save_own, web_command   # sync imports the vault writer; keep serve light
+    from papergraph.sync import edit_note, run_command, save_own   # sync imports the vault writer; keep serve light
 
     def text(d: dict, k: str, optional: bool = False) -> str | None:
         val = d.get(k)
@@ -272,11 +147,14 @@ def web_actions(cfg: Config, key: str) -> dict[str, Action]:
             raise ValueError(f"{k} must be text")
         return val
 
+    def web(cmd: object) -> tuple[str, str | None]:
+        return run_command(cfg, key, lambda conn: cmd, "web")
+
     return {
         "note": lambda d: edit_note(cfg, key, text(d, "id"), text(d, "body"), text(d, "base_hash", True)),
-        "flag": lambda d: web_command(cfg, key, SetFlag(text(d, "id"), text(d, "flag", True))),
-        "link": lambda d: web_command(cfg, key, AddLink(text(d, "src"), text(d, "dst"), text(d, "label", True) or "")),
-        "unlink": lambda d: web_command(cfg, key, RemoveLink(text(d, "id"))),
+        "flag": lambda d: web(SetFlag(text(d, "id"), text(d, "flag", True))),
+        "link": lambda d: web(AddLink(text(d, "src"), text(d, "dst"), text(d, "label", True) or "")),
+        "unlink": lambda d: web(RemoveLink(text(d, "id"))),
         "vault/save": lambda d: save_own(cfg, key, text(d, "path"), text(d, "content"), text(d, "base_sha", True)),
     }
 
@@ -379,7 +257,7 @@ def make_server(db_path: Path, paper: PaperConfig, host: str = "127.0.0.1", port
                     if name == "graph":
                         self._json(graph_data(conn, paper, vault, bool(actions), str(vault_dir) if vault_dir else None))
                     elif name == "unit":
-                        self._json(unit_data(conn, paper, q.get("id", ""), mirror))
+                        self._json(panel_data(conn, paper, q.get("id", ""), mirror))
                     elif name == "vault":
                         owners = {r["path"]: r["owner_id"] for r in conn.execute("SELECT path, owner_id FROM vault_files")}
                         self._json(list_vault(vault_dir, owners) if vault_dir else {"files": [], "own_dir": OWN_DIR})
