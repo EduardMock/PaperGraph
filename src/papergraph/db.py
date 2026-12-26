@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
+
+from papergraph.textnorm import lf, text_hash
 
 SCHEMA = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -43,18 +48,107 @@ CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT
 CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events is append-only'); END;
 """
 
-PHASE1_TABLES: frozenset[str] = frozenset({
-    "meta", "id_seq", "events", "snapshots", "units", "sentences", "unit_history", "refs", "todos",
-    "dormant", "findings", "notes", "section_settings", "vault_files", "sync_runs", "fts",
-})
-
-
 # Tables added after phase 1. Created on every connect, so an older database gains them in place.
 EXTRA_SCHEMA = """
 CREATE TABLE IF NOT EXISTS flags(owner_id TEXT PRIMARY KEY, flag TEXT NOT NULL, updated_seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS user_links(id TEXT PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL,
   label TEXT NOT NULL DEFAULT '', created_seq INTEGER NOT NULL);
-"""
+CREATE TABLE IF NOT EXISTS unit_raw(unit_id TEXT PRIMARY KEY, raw TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bullets(unit_id TEXT PRIMARY KEY, body TEXT NOT NULL, updated_seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bullet_versions(unit_id TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
+  digest TEXT NOT NULL, sha TEXT, seq INTEGER NOT NULL, source TEXT, PRIMARY KEY(unit_id, version));
+CREATE TABLE IF NOT EXISTS edits(id TEXT PRIMARY KEY, unit_id TEXT NOT NULL, base_hash TEXT NOT NULL,
+  new_tex TEXT NOT NULL, origin TEXT NOT NULL, allow_anchors INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+  reason TEXT, commit_sha TEXT, created_seq INTEGER NOT NULL, decided_seq INTEGER, record TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS edits_open ON edits(unit_id) WHERE status IN ('pending', 'conflict');
+CREATE TABLE IF NOT EXISTS identity_hints(text_hash TEXT NOT NULL, kind TEXT NOT NULL, unit_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS prepared_files(file TEXT PRIMARY KEY, prep_id TEXT NOT NULL, before TEXT NOT NULL,
+  after TEXT NOT NULL, units TEXT NOT NULL, given_up INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS build_baselines(sha TEXT PRIMARY KEY, undefined INTEGER, pages INTEGER, ok INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS renderings(id INTEGER PRIMARY KEY, unit_id TEXT NOT NULL, bullet_version INTEGER NOT NULL,
+  source_base TEXT NOT NULL, dependencies TEXT NOT NULL, dependency_digest TEXT NOT NULL, style TEXT NOT NULL,
+  style_digest TEXT NOT NULL, procedure_digest TEXT NOT NULL, candidate_digest TEXT NOT NULL, review TEXT NOT NULL,
+  reviewer TEXT NOT NULL, edit_id TEXT NOT NULL UNIQUE, commit_sha TEXT NOT NULL, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS evidence_values(kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind, name));
+CREATE TABLE IF NOT EXISTS unit_content(unit_id TEXT PRIMARY KEY, digest TEXT NOT NULL, snapshot_id INTEGER);
+CREATE TABLE IF NOT EXISTS splits(unit_id TEXT PRIMARY KEY, origin_id TEXT NOT NULL, origin_hash TEXT NOT NULL, seq INTEGER NOT NULL);
+""" + "".join(f"""
+CREATE TRIGGER IF NOT EXISTS {t}_no_{what.lower()} BEFORE {what} ON {t} BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;"""
+              for t in ("bullet_versions", "renderings") for what in ("UPDATE", "DELETE")) + "".join(f"""
+CREATE TRIGGER IF NOT EXISTS {t}_no_replace BEFORE INSERT ON {t} WHEN EXISTS (SELECT 1 FROM {t} WHERE {same})
+  BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;"""
+              for t, same in (("events", "seq = NEW.seq"), ("renderings", "id = NEW.id OR edit_id = NEW.edit_id"),
+                              ("bullet_versions", "unit_id = NEW.unit_id AND version = NEW.version OR seq = NEW.seq")))
+
+OLD_BASE = "the base of this edit is from an older version of PaperGraph; compare it with the source and propose it again"
+
+
+def exact_digest(text: str) -> str:
+    """Digest of a text whose every character counts; only the kind of line end does not. Bullets, candidates
+    and sheets are compared with it. textnorm.text_hash, which collapses white space, identifies units."""
+    return hashlib.sha256(lf(text).encode("utf-8")).hexdigest()
+
+
+def _accepted_to_versions(conn: sqlite3.Connection) -> None:
+    """Move the table `acceptances` of an older database, one hash per unit, into bullet_versions, and drop it;
+    the event log keeps every acceptance. Only a body that was not touched after its acceptance becomes a
+    version: the old hash ignored line breaks, so it cannot say that a later body is the one the author saw.
+    Each row must have its event, and an event gives one version, also when both tables exist. Anything else
+    stops the start with the old table still there."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='acceptances'").fetchone() is None:
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='acceptances'").fetchone() is None:
+            return   # another process was faster
+        for unit, body_hash, seq in conn.execute("SELECT unit_id, body_hash, accepted_seq FROM acceptances").fetchall():
+            e = conn.execute("SELECT payload FROM events WHERE seq=? AND command='AcceptBullets' AND result='applied'", (seq,)).fetchone()
+            if e is None or json.loads(e[0]) != {"unit_id": unit, "body_hash": body_hash}:
+                raise ValueError(f"the acceptance of {unit} has no matching event {seq}; restore a backup of the database")
+        for unit, body, body_hash, sha, seq in conn.execute(
+                "SELECT a.unit_id, b.body, a.body_hash, a.sha, a.accepted_seq FROM acceptances a JOIN bullets b "
+                "ON b.unit_id = a.unit_id WHERE b.updated_seq < a.accepted_seq").fetchall():
+            done = conn.execute("SELECT unit_id, body, digest FROM bullet_versions WHERE seq=?", (seq,)).fetchone()
+            if done is not None:
+                if tuple(done) != (unit, body, exact_digest(body)):
+                    raise ValueError(f"event {seq} accepted other bullets than the stored version; restore a backup of the database")
+            elif text_hash(body) == body_hash:
+                conn.execute("INSERT INTO bullet_versions(unit_id, version, body, digest, sha, seq) SELECT ?, "
+                             "coalesce(max(version), 0) + 1, ?, ?, ?, ? FROM bullet_versions WHERE unit_id=?",
+                             (unit, body, exact_digest(body), sha, seq, unit))
+        conn.execute("DROP TABLE acceptances")
+
+
+def _exact_bases(conn: sqlite3.Connection) -> None:
+    """Once per database: the column that holds the source text of an acceptance, and an end to the pending edits
+    whose base is the old hash. That hash ignored line breaks, so it cannot say which text an edit started from."""
+    done = lambda: conn.execute("PRAGMA user_version").fetchone()[0] >= 1
+    if done():
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if done():
+            return   # another process was faster
+        if "source" not in {r[1] for r in conn.execute("PRAGMA table_info(bullet_versions)")}:
+            conn.execute("ALTER TABLE bullet_versions ADD COLUMN source TEXT")
+        for edit_id, in conn.execute("SELECT id FROM edits WHERE status='pending' ORDER BY id").fetchall():
+            payload = json.dumps({"edit_id": edit_id, "status": "conflict", "reason": OLD_BASE, "commit_sha": None}, sort_keys=True)
+            seq = conn.execute("INSERT INTO events(ts, actor, surface, command, payload, result) VALUES(?,?,?,?,?,?)",
+                               (datetime.now(timezone.utc).isoformat(timespec="seconds"), "papergraph", "system", "DecideEdit",
+                                payload, "applied")).lastrowid
+            conn.execute("UPDATE edits SET status='conflict', reason=?, decided_seq=? WHERE id=?", (OLD_BASE, seq, edit_id))
+        conn.execute("PRAGMA user_version=1")
+
+
+def _edit_records(conn: sqlite3.Connection) -> None:
+    """The column that holds the review record of an edit, for a database from before it."""
+    has = lambda: "record" in {r[1] for r in conn.execute("PRAGMA table_info(edits)")}
+    if has():
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not has():   # else another process was faster
+            conn.execute("ALTER TABLE edits ADD COLUMN record TEXT")
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -64,11 +158,15 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA recursive_triggers=ON")   # so that REPLACE runs into the triggers against DELETE
     exists = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
     if not exists:
         conn.executescript(SCHEMA)
     conn.executescript(EXTRA_SCHEMA)
+    _accepted_to_versions(conn)
+    _exact_bases(conn)
+    _edit_records(conn)
     return conn
 
 

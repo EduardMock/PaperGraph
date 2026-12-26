@@ -173,7 +173,7 @@ function UnitPanel({ id }) {
   useEffect(() => {
     let live = true;
     setExtra(null);
-    if (["figure", "table", "paragraph", "abstract"].includes(n.kind)) api.unit(id).then((u) => live && setExtra(u)).catch(() => {});
+    if (["figure", "table", "equation", "paragraph", "abstract"].includes(n.kind)) api.unit(id).then((u) => live && setExtra(u)).catch(() => {});
     return () => { live = false; };
   }, [id, G.sha, n.kind]);
   const loc = `${n.file}:${n.line ?? "?"}${n.line_end && n.line_end !== n.line ? "–" + n.line_end : ""}`;
@@ -220,6 +220,7 @@ function UnitPanel({ id }) {
       {extra && isFloat(n) && !extra.images && !extra.rows.length && <p className="empty">No image or table body found for this float.</p>}
       {extra?.caption && <Block title="Caption"><p className="serif body">{extra.caption}</p></Block>}
       {extra?.text && <Block title="Text"><p className="serif body">{extra.text}</p></Block>}
+      {extra?.tex && <Block title="LaTeX"><pre className="mono small tex">{extra.tex}</pre></Block>}
       {extra?.src && <Block title="Made by"><p className="mono small">{extra.src}</p></Block>}
 
       {n.findings.length > 0 && (

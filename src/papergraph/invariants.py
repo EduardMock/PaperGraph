@@ -1,7 +1,7 @@
 """Read-only consistency checks over the database, the mirror and the vault.
 
 Codes: I1 sentence tiling, I2 ids, I3 stored hashes, I4 anchors, I5 event log, I6 vault files on disk,
-I7 forbidden vault strings, I8 storage layout, I10 dismissed findings, I11 papergraph commits in observe mode.
+I7 forbidden vault strings outside the editable regions, I8 storage layout, I10 dismissed findings, I11 papergraph commits in observe mode.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from papergraph.gitmirror import Mirror
 from papergraph.store import current_sentences, current_snapshot, current_units
 from papergraph.texlex import LexResult, Span, lex
 from papergraph.textnorm import text_hash
-from papergraph.vault.render import split_notes
+from papergraph.vault.render import split_notes, strip_regions
 
 BLOCK_KINDS = frozenset({"paragraph", "caption", "abstract"})
 FORBIDDEN = ("- [ ]", "\\begin{", "\\cite{", "\\ref{")
@@ -142,8 +142,8 @@ def _check_vault(conn: sqlite3.Connection, vault: Path) -> list[Violation]:
         if not f.is_file():
             out.append(Violation("I6", f"tracked vault file {path} missing"))
             continue
-        # Only the generated part: the user owns everything below the notes marker.
-        text = split_notes(f.read_text(encoding="utf-8", errors="replace"))[0]
+        # Only the generated part: the user owns everything below the notes marker and the editable regions.
+        text = strip_regions(split_notes(f.read_text(encoding="utf-8", errors="replace"))[0])
         out += [Violation("I7", f"{path} contains {bad!r}") for bad in FORBIDDEN if bad in text]
     return out
 

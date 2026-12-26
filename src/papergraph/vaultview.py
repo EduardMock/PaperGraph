@@ -4,10 +4,11 @@ nothing but files in `notes/`."""
 from __future__ import annotations
 
 import hashlib
-import os
 import re
-import tempfile
 from pathlib import Path, PurePosixPath
+
+from papergraph.vault.render import current_path
+from papergraph.vault.writer import _swap, check_root
 
 _WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 _HEADING = re.compile(r"^#\s+(.+)$", re.M)
@@ -53,12 +54,13 @@ def list_vault(vault: Path, owners: dict[str, str | None]) -> dict:
                 text = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            links = sorted({t.strip() + ".md" for t in _WIKILINK.findall(text)} - {rel})
+            links = sorted({t.strip().rstrip("\\") + ".md" for t in _WIKILINK.findall(text)} - {rel})   # \\| in a table
             files.append({"path": rel, "title": _title(text, rel), "generated": rel in owners,
                           "owner": owners.get(rel), "own": rel.startswith(OWN_DIR + "/"), "links": links})
     known = {f["path"] for f in files}
-    for f in files:
-        f["links"] = [t for t in f["links"] if t in known]
+    for f in files:   # a link in the older layout, [[sections/intro]], still finds wiki/sections/intro.md
+        now = {t if t in known else current_path(t) for t in f["links"]}
+        f["links"] = sorted(now & known - {f["path"]})
     return {"files": files, "own_dir": OWN_DIR}
 
 
@@ -81,11 +83,13 @@ def save_own_note(vault: Path, rel: str, content: str, base_sha: str | None) -> 
     target = safe_path(vault, rel)
     if target is None:
         raise ValueError("not a valid note path (use letters, digits, spaces, - and _ and end in .md)")
+    vault, seen = check_root(vault), None
     content = content.replace("\r\n", "\n")
     if not content.endswith("\n"):
         content += "\n"
     if target.exists():
-        current = _sha(target.read_text(encoding="utf-8", errors="replace"))
+        seen = target.read_bytes()
+        current = _sha(seen.decode("utf-8", errors="replace"))
         if base_sha is None:
             return "rejected", "a note with this name already exists"
         if current != base_sha:
@@ -94,13 +98,6 @@ def save_own_note(vault: Path, rel: str, content: str, base_sha: str | None) -> 
             return "noop", None
     elif base_sha is not None:
         return "rejected", "the note no longer exists"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".pg-tmp-", dir=target.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-        os.replace(tmp, target)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    if not _swap(vault, target.relative_to(vault).as_posix(), seen, content.encode("utf-8"), re.compile(rf"{OWN_DIR}/.+\.md")):
+        return "rejected", "the note changed on disk since you opened it; reload it first"
     return "applied", None

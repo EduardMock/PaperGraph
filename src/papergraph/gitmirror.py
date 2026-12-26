@@ -1,4 +1,6 @@
-"""Read-only bare mirror of the Overleaf remote. Nothing here pushes."""
+"""Read-only bare mirror of the paper's remote, and the work clone that `papergraph build` commits in.
+
+The mirror never pushes. The work clone pushes to its `origin`, which must be a repository on this machine."""
 from __future__ import annotations
 
 import os
@@ -22,7 +24,10 @@ class CommitInfo:
     message: str
 
 
-_ENV = {**os.environ, "LC_ALL": "C"}
+# GIT_DIR and friends (set inside git hooks) would redirect every command to another repository.
+_GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                 "GIT_NAMESPACE", "GIT_PREFIX")
+_ENV = {**{k: v for k, v in os.environ.items() if k not in _GIT_LOCATION}, "LC_ALL": "C"}
 _CRED = re.compile(r"(\w+://)[^/@\s]*@")
 _REMOTE_FILE = "config.remote"
 
@@ -32,10 +37,10 @@ def _redact(text: str) -> str:
 
 
 def _sub(args: list[str]) -> str:
-    """Name of the git subcommand in args, skipping -C/--git-dir options."""
+    """Name of the git subcommand in args, skipping -C/-c/--git-dir options."""
     i = 1
     while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in ("-C", "--git-dir") else 1
+        i += 2 if args[i] in ("-C", "-c", "--git-dir") else 1
     return args[i] if i < len(args) else "?"
 
 
@@ -147,7 +152,104 @@ class Mirror:
             raise RuntimeError("git archive failed")
 
 
+BUILD_TRAILER = "PaperGraph-Build:"
+
+
+def is_local_url(url: str) -> bool:
+    """Whether git reads url as a path on this machine: no scheme, no `host:path`."""
+    return bool(url) and "://" not in url and not re.match(r"[^/]*:", url)
+
+
+def build_edits(message: str) -> list[str]:
+    """Edit ids in the trailer of a build commit; empty for any other commit."""
+    last = message.strip().rsplit("\n\n", 1)[-1]
+    m = re.search(rf"^{BUILD_TRAILER}(.*)$", last, re.M)
+    return re.findall(r"e\d+", m.group(1)) if m else []
+
+
+class WorkClone:
+    """The clone `papergraph build` works in. Hooks are off, so nothing but the explicit push leaves it."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _git(self, *args: str, **kw) -> bytes:
+        return _run(["git", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-C", str(self.path), *args],
+                    **kw).stdout
+
+    def _text(self, *args: str) -> str:
+        return self._git(*args).decode("utf-8", errors="replace").strip()
+
+    def is_toplevel(self) -> bool:
+        try:
+            return Path(self._text("rev-parse", "--show-toplevel")).resolve() == self.path.resolve()
+        except (RuntimeError, OSError):
+            return False
+
+    def origin_urls(self) -> list[str]:
+        """Every URL git would fetch from or push to for `origin`, after pushurl and insteadOf rewrites."""
+        try:
+            return [*self._text("remote", "get-url", "--all", "origin").splitlines(),
+                    *self._text("remote", "get-url", "--push", "--all", "origin").splitlines()]
+        except RuntimeError:
+            return []
+
+    def branch(self) -> str:
+        return self._text("rev-parse", "--abbrev-ref", "HEAD")
+
+    def status(self) -> str:
+        return self._text("status", "--porcelain")
+
+    def head(self) -> str:
+        return self._text("rev-parse", "HEAD")
+
+    def parents(self, sha: str) -> list[str]:
+        return self._text("log", "-1", "--format=%P", sha).split()
+
+    def message(self, sha: str) -> str:
+        return self._text("log", "-1", "--format=%B", sha)
+
+    def hub_head(self, branch: str) -> str | None:
+        """Head of the branch in the hub itself, not the remote-tracking copy."""
+        out = self._text("ls-remote", "origin", f"refs/heads/{branch}").split()
+        return out[0] if out else None
+
+    def blob(self, relpath: str, rev: str = "HEAD") -> bytes:
+        """Content at rev; rev "" is the index."""
+        return self._git("cat-file", "blob", f"{rev}:{relpath}")
+
+    def stage(self, relpaths: list[str]) -> list[str]:
+        """Stage the files and return every path that now differs from HEAD in the index."""
+        self._git("add", "--", *relpaths)
+        return self._git("diff", "--cached", "--name-only", "-z", "HEAD").decode("utf-8", errors="replace").split("\0")[:-1]
+
+    def _identity(self) -> tuple[str, ...]:
+        try:
+            self._git("var", "GIT_COMMITTER_IDENT")
+            return ()
+        except RuntimeError:   # no name configured for this clone
+            return "-c", "user.name=PaperGraph", "-c", "user.email=papergraph@localhost"
+
+    def commit(self, message: str) -> str:
+        self._git(*self._identity(), "commit", "-q", "-F", "-", input=message.encode("utf-8"))
+        return self.head()
+
+    def revert_head(self) -> str:
+        self._git(*self._identity(), "revert", "--no-edit", "HEAD")
+        return self.head()
+
+    def reset(self, sha: str) -> None:
+        self._git("reset", "-q", "--hard", sha)
+
+    def push(self, branch: str) -> None:
+        if not all(is_local_url(u) for u in self.origin_urls() or [""]):
+            raise RuntimeError("git push refused: origin is not a local path")
+        self._git("push", "-q", "--recurse-submodules=no", "origin", f"HEAD:refs/heads/{branch}")
+
+
 def classify_origin(c: CommitInfo) -> str:
+    if build_edits(c.message):
+        return "build"
     if c.message.startswith("papergraph:"):
         return "papergraph"
     if c.committer == "node":

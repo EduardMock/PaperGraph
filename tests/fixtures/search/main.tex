@@ -1,0 +1,63 @@
+\documentclass{article}
+\begin{document}
+\title{Rotating dumbbells in a viscous box}
+
+\begin{abstract}
+We follow the rotation of dumbbells in a viscous liquid and compare the decay with a simple diffusion model.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+
+Small molecules turn in a liquid because their neighbours push them at random \cite{stone1990}.
+
+Earlier work measured this rotation with light scattering, but only above the melting point \cite{berg2004}.
+
+\section{Theory}\label{sec:theory}
+
+% --- paragraph ---
+% job: define the correlation function and give its short time limit
+The orientation of a dumbbell is lost with time. We describe this with the function
+\begin{equation}
+  C(t) = \langle P_2(\mathbf{u}(0) \cdot \mathbf{u}(t)) \rangle ,
+  \label{eq:c}
+\end{equation}
+which starts at one.
+
+At long times the liquid itself carries the memory. The correlation then falls as $t^{-3/2}$ and not as an exponential.
+
+A dumbbell in a periodic box feels its own images. The box lowers the diffusion coefficient by a term that goes with $1/L$.
+
+\section{Methods}\label{sec:methods}
+
+We placed 500 dumbbells in a cubic box and used a time step of 2~fs.
+
+% --- paragraph ---
+% job: justify the thermostat, because a referee asked about momentum conservation
+The temperature was held with a pairwise friction that leaves the total momentum unchanged.
+
+Every state point was repeated four times from other starting velocities. The spread of the repeats gives the error bars.
+
+\section{Results}\label{sec:results}
+
+\subsection{Rotation}\label{sec:rotation}
+
+Figure~\ref{fig:decay} shows the decay of $C(t)$ of Eq.~\eqref{eq:c} for three temperatures. The curves cross over to the slow tail after 40~ps.
+
+\begin{figure}
+  \includegraphics{decay.pdf}
+  \caption{Decay of the orientation at 280, 300 and 320~K. The dashed line is the exponential fit.}
+  \label{fig:decay}
+\end{figure}
+
+The activation energy from the three temperatures is 17~kJ/mol. This is close to the value of the shear viscosity.
+
+\subsection{Size of the box}\label{sec:size}
+
+The rotation time does not change between boxes of 3 and 6~nm. The translation does change by 12~\%.
+
+\section{Conclusion}\label{sec:conclusion}
+
+Rotation is a local process here, and small boxes are enough to study it.
+
+\bibliography{references}
+\end{document}

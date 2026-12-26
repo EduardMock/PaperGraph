@@ -210,7 +210,8 @@ def bind_units(conn: sqlite3.Connection, findings: list[Finding]) -> list[Findin
     elsewhere in the paragraph and line shifts. A key whose unit is not live stays provisional.
     """
     ids: dict[str, str] = {}
-    for r in conn.execute("SELECT id, kind, file, start_off FROM units WHERE retired_snapshot IS NULL"):
+    # no finding is about an equation, and one can start where its paragraph starts
+    for r in conn.execute("SELECT id, kind, file, start_off FROM units WHERE retired_snapshot IS NULL AND kind != 'equation'"):
         prefix = SECTION_KEY if r["kind"] == "section" else BLOCK_KEY
         ids[f"{prefix}{r['file']}:{r['start_off']}"] = r["id"]
     out = []

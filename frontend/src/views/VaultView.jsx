@@ -4,8 +4,13 @@ import { api } from "../api.js";
 import { cls, obsidianUri, renderNote, store } from "../lib.js";
 import { Icon } from "../icons.jsx";
 
-const FOLDER_LABEL = { "": "Paper", sections: "Sections", paragraphs: "Paragraphs", figures: "Figures and tables", reports: "Reports", notes: "My notes" };
-const FOLDER_ORDER = ["", "notes", "sections", "figures", "paragraphs", "reports"];
+const FOLDER_LABEL = { "": "Paper", sections: "Sections", paragraphs: "Paragraphs", figures: "Figures and tables", equations: "Equations", reports: "Reports", notes: "My notes" };
+const FOLDER_ORDER = ["", "notes", "sections", "figures", "equations", "paragraphs", "reports"];
+const WIKI = "wiki/";                                    // the generated notes; the author's own notes are outside
+const inside = (path) => path.startsWith(WIKI) ? path.slice(WIKI.length) : path;
+// a link in the older layout, [[sections/intro]] or [[0_paper]], still opens its note (as current_path in vault/render.py)
+const nowPath = (path) => /^0_[^/]*\.md$/.test(path) ? `${WIKI}index.md` : WIKI + path;
+const folderOf = (path) => path && inside(path).includes("/") ? inside(path).split("/")[0] : "";
 
 function Tree({ files, current, open, q, order }) {
   const [closed, setClosed] = useState(() => new Set(store.get("pg-vault-closed", ["paragraphs"])));
@@ -14,7 +19,7 @@ function Tree({ files, current, open, q, order }) {
     const by = new Map();
     for (const f of files) {
       if (needle && !`${f.title} ${f.path}`.toLowerCase().includes(needle)) continue;
-      const folder = f.path.includes("/") ? f.path.split("/")[0] : "";
+      const folder = folderOf(f.path);
       (by.get(folder) || by.set(folder, []).get(folder)).push(f);
     }
     // generated notes follow the paper's order, not the alphabet
@@ -66,9 +71,11 @@ export default function VaultView() {
   const [saving, setSaving] = useState(false);
   const [tree, setTree] = useState(() => store.get("pg-vault-tree", true));        // the file list on the left
   const files = vault?.files || [];
-  const path = route.id || files.find((f) => !f.path.includes("/"))?.path || files[0]?.path || null;
+  const paths = useMemo(() => new Set(files.map((f) => f.path)), [files]);
+  const known = useMemo(() => ({ has: (p) => paths.has(p) || paths.has(nowPath(p)) }), [paths]);
+  const asked = route.id && !paths.has(route.id) && paths.has(nowPath(route.id)) ? nowPath(route.id) : route.id;
+  const path = asked || (paths.has(`${WIKI}index.md`) ? `${WIKI}index.md` : files[0]?.path) || null;
   const meta = files.find((f) => f.path === path);
-  const known = useMemo(() => new Set(files.map((f) => f.path)), [files]);
   const order = useMemo(() => new Map(G.nodes.map((n, i) => [n.id, i])), [G]);
   const isNew = draft && draft.base === null && draft.path === path;
 
@@ -88,7 +95,7 @@ export default function VaultView() {
     const slug = name.trim().replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").replace(/^\.+/, "").trim();
     if (!slug) return;
     const p = `${vault.own_dir}/${slug}.md`;
-    if (known.has(p)) return go("vault", p);
+    if (paths.has(p)) return go("vault", p);
     setNote(null);
     setDraft({ path: p, content: `# ${name.trim()}\n\n`, base: null });
     go("vault", p);
@@ -104,9 +111,9 @@ export default function VaultView() {
   if (!files.length) return <div className="page"><p className="empty">The vault is empty. Run <code>papergraph sync</code> first.</p></div>;
 
   const editing = draft && draft.path === path;
-  const rendered = note && !editing ? renderNote(note.content, known) : null;
+  const rendered = note && !editing ? renderNote(note.content.replace(/(\[\[[^\]|]*)\\\|/g, "$1|"), known) : null;   // \| in a table
   const backlinks = files.filter((f) => f.links.includes(path));
-  const folder = path?.includes("/") ? path.split("/")[0] : "";
+  const folder = folderOf(path);
 
   return (
     <div className={cls("vault", !tree && "notree")}>
@@ -158,7 +165,7 @@ export default function VaultView() {
             <div className="editbar">
               <button className="primary" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save"}</button>
               <button className="ghost" onClick={() => { setDraft(null); if (isNew) go("vault", null); }}>Cancel</button>
-              <span className="hint">Markdown. Link other notes with <code>[[sections/sec-intro]]</code> or <code>[[paragraphs/u0005]]</code>. <kbd>Ctrl Enter</kbd> saves.</span>
+              <span className="hint">Markdown. Link other notes with <code>[[wiki/sections/sec-intro]]</code> or <code>[[wiki/paragraphs/u0005]]</code>. <kbd>Ctrl Enter</kbd> saves.</span>
             </div>
           </div>
         ) : missing ? (

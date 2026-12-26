@@ -19,6 +19,12 @@ class PaperConfig:
     default_mode: str
     word_targets: dict[str, int]
     section_modes: dict[str, str]
+    work_clone: Path | None = None              # clone whose origin is a local bare repository; `build` commits here
+    build_cmd: tuple[str, ...] | None = None    # builds the paper in a copy of the tree; None skips the LaTeX gate
+    build_timeout: int = 300                    # seconds
+    index_cmd: tuple[str, ...] | None = None    # refreshes the search index of the vault after a sync; {vault} is its folder
+    style_corpus: Path | None = None            # style corpus (`papergraph corpus build`): the targets of the phrase report
+    style: str | None = None                    # name of the style; None takes the only one of the corpus
 
 
 def vault_git_dir(state_dir: Path, key: str) -> Path:
@@ -58,6 +64,14 @@ def _check_mode(mode: str, where: str) -> str:
     return mode
 
 
+def _command(value: object, key: str, name: str, example: str) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
+        raise ValueError(f"paper {key}: {name} must be a list of strings, e.g. {example}")
+    return tuple(value)
+
+
 def load_config(path: Path) -> Config:
     path = Path(path)
     with path.open("rb") as fh:
@@ -79,6 +93,12 @@ def load_config(path: Path) -> Config:
             default_mode=_check_mode(p.get("default_mode", "observe"), f"paper {key} default_mode"),
             word_targets={str(k): int(v) for k, v in (p.get("word_targets") or {}).items()},
             section_modes=section_modes,
+            work_clone=Path(p["work_clone"]) if p.get("work_clone") else None,
+            build_cmd=_command(p.get("build_cmd"), key, "build_cmd", '["latexmk", "-pdf", "main.tex"]'),
+            build_timeout=int(p.get("build_timeout", 300)),
+            index_cmd=_command(p.get("index_cmd"), key, "index_cmd", '["sh", "/path/to/index.sh", "{vault}"]'),
+            style_corpus=Path(p["style_corpus"]) if p.get("style_corpus") else None,
+            style=p.get("style"),
         )
     return Config(
         root=root,

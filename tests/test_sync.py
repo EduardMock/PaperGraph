@@ -10,7 +10,7 @@ from gitutil import commit_file, git
 
 def test_sync_writes_vault(cfg):
     r = sync_paper(cfg, "MINI")
-    assert r.changed and (cfg.vault_path("MINI") / "0_MINI.md").exists() and r.findings_open == 3
+    assert r.changed and (cfg.vault_path("MINI") / "wiki/index.md").exists() and r.findings_open == 3
 
 def test_second_sync_zero_writes(cfg):
     sync_paper(cfg, "MINI"); r = sync_paper(cfg, "MINI")
@@ -117,7 +117,7 @@ def test_open_block_finding_resolves_when_fixed(cfg, repos, mini_dir):
 def test_edit_between_ingest_and_write_survives_sync(cfg, repos, mini_dir, monkeypatch):
     import papergraph.sync as sync_mod
     sync_paper(cfg, "MINI")
-    p = cfg.vault_path("MINI") / "sections/introduction.md"
+    p = cfg.vault_path("MINI") / "wiki/sections/introduction.md"
     commit_file(repos, "main.tex", (mini_dir / "main.tex").read_text().replace("groups similar frames", "groups related frames"))
     real = sync_mod.apply_user_edits
     def late_edit(*a, **k):
@@ -126,7 +126,7 @@ def test_edit_between_ingest_and_write_survives_sync(cfg, repos, mini_dir, monke
         return out
     monkeypatch.setattr(sync_mod, "apply_user_edits", late_edit)
     r = sync_paper(cfg, "MINI")
-    assert r.write.skipped == ["sections/introduction.md"] and p.read_text().endswith("saved during sync\n")
+    assert r.write.skipped == ["wiki/sections/introduction.md"] and p.read_text().endswith("saved during sync\n")
     monkeypatch.setattr(sync_mod, "apply_user_edits", real)
     r = sync_paper(cfg, "MINI")
     assert r.write.skipped == [] and "groups related frames" in p.read_text() and p.read_text().endswith("saved during sync\n")
@@ -149,8 +149,8 @@ def test_multi_file_paper_end_to_end(cfg, repos):
     assert [(r["title"], r["file"]) for r in secs] == [("Intro", "sections/intro.tex"), ("Intro", "appendix/intro.tex"),
                                                        ("More", "appendix/more.tex"), ("Extra figures", "SI.tex")]
     vault = cfg.vault_path("MINI")
-    assert (vault / "sections/sections-intro-intro.md").is_file() and (vault / "sections/appendix-intro-sec-b.md").is_file()
-    assert (vault / "sections/appendix-more-more.md").is_file()
+    assert (vault / "wiki/sections/sections-intro-intro.md").is_file() and (vault / "wiki/sections/appendix-intro-sec-b.md").is_file()
+    assert (vault / "wiki/sections/appendix-more-more.md").is_file()
     assert db.execute("SELECT resolved FROM refs WHERE target='sec:b'").fetchone()[0] == 1
     assert db.execute("SELECT count(*) FROM findings WHERE rule='input-missing' AND status='open'").fetchone()[0] == 1
     paper = cfg.papers["MINI"]

@@ -2,14 +2,13 @@ import sqlite3
 
 import pytest
 
-from papergraph.db import PHASE1_TABLES, next_id
+from papergraph.db import next_id
 
 
 def test_schema_tables(conn):
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert PHASE1_TABLES <= names
     assert {"meta", "id_seq", "events", "snapshots", "units", "sentences", "unit_history", "refs", "todos",
-            "dormant", "findings", "notes", "section_settings", "vault_files", "sync_runs", "fts"} == set(PHASE1_TABLES)
+            "dormant", "findings", "notes", "section_settings", "vault_files", "sync_runs", "fts"} <= names
 
 
 def test_next_id_never_reuses(conn):
