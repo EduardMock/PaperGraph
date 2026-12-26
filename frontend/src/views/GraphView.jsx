@@ -188,7 +188,7 @@ export default function GraphView({ opts }) {
                 const p = pos(node), n = node.n, lit = focus ? focus.has(node.id) : false;
                 const dim = (focus && !lit) || (filtering && !passes(node));
                 const w = n ? worst(n) : null, flag = n?.flag;
-                const fill = flag ? FLAGS[flag].color : node.kind === "cite" ? "var(--ink-3)" : n && isFloat(n) ? "var(--fig)"
+                const fill = flag ? FLAGS[flag].color : node.kind === "cite" ? "var(--ink-3)" : n && isFloat(n) ? "var(--fig)" : node.kind === "equation" ? "var(--si)"
                   : node.kind === "section" ? `hsl(${node.hue} 46% 44%)` : `hsl(${node.hue} 42% 62%)`;
                 return (
                   <g key={node.id} transform={`translate(${p.x},${p.y})`}
@@ -219,7 +219,7 @@ export default function GraphView({ opts }) {
         <button className="chipbtn" onClick={() => { setMoved({}); setView(null); }}>Fit</button>
       </div>
       <div className="graphlegend">
-        <span><i className="lg sec" /> section</span><span><i className="lg para" /> paragraph</span><span><i className="lg fig" /> figure, table</span>
+        <span><i className="lg sec" /> section</span><span><i className="lg para" /> paragraph</span><span><i className="lg fig" /> figure, table</span><span><i className="lg eq" /> equation</span>
         {opts.cites && <span><i className="lg cite" /> reference</span>}
         <span><i className="ll ref" /> refers to</span>{opts.cites && <span><i className="ll cite" /> cites</span>}<span><i className="ll user" /> your link</span>
       </div>
