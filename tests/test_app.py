@@ -142,18 +142,18 @@ def test_app_routes(cfg, tmp_path):
         assert [status(p) for p in ("/assets/../serve.py", "/../config.toml", "/assets/nope.js", "/serve.py")] == [404] * 4
 
         files = {f["path"]: f for f in json.loads(get("/api/vault").read())["files"]}
-        assert "0_MINI.md" in files and files["sections/sec-methods.md"]["owner"]
-        paragraphs = [p for p in files if p.startswith("paragraphs/")]
+        assert "wiki/index.md" in files and files["wiki/sections/sec-methods.md"]["owner"]
+        paragraphs = [p for p in files if p.startswith("wiki/paragraphs/")]
         assert len(paragraphs) == 8                                             # six paragraphs, the abstract, one in the SI
-        assert any(any(x.startswith("sections/") for x in files[p]["links"]) for p in paragraphs)   # a paragraph links its section
-        note = json.loads(get("/api/vault/note?path=sections/sec-methods.md").read())
+        assert any(any(x.startswith("wiki/sections/") for x in files[p]["links"]) for p in paragraphs)   # a paragraph links its section
+        note = json.loads(get("/api/vault/note?path=wiki/sections/sec-methods.md").read())
         assert note["content"].startswith("---\ntype: paper-section")
         assert status("/api/vault/note?path=../config.toml") == 404 and status("/api/vault/note?path=nope.md") == 404
 
         assert post("vault/save", {"path": "notes/Plan.md", "content": "# Plan\n[[sections/sec-methods]]", "base_sha": None})["status"] == "applied"
         assert (cfg.vault_path("MINI") / "notes/Plan.md").read_text().startswith("# Plan")
         files = {f["path"]: f for f in json.loads(get("/api/vault").read())["files"]}
-        assert files["notes/Plan.md"]["own"] and files["notes/Plan.md"]["links"] == ["sections/sec-methods.md"]
+        assert files["notes/Plan.md"]["own"] and files["notes/Plan.md"]["links"] == ["wiki/sections/sec-methods.md"]
         sync_paper(cfg, "MINI")                                                 # a sync leaves the user's own note alone
         assert (cfg.vault_path("MINI") / "notes/Plan.md").exists()
 

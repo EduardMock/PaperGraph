@@ -1,0 +1,8 @@
+[
+  {"id": "mathematics", "question": "decay to the power minus three halves at long times", "note": "u0008", "within": 5},
+  {"id": "box size", "question": "how does the periodic box change the diffusion coefficient", "note": "u0009", "within": 5},
+  {"id": "job line", "question": "referee question about momentum conservation of the thermostat", "note": "u0012", "within": 5},
+  {"id": "number", "question": "activation energy in kJ/mol compared with viscosity", "note": "u0019", "within": 5},
+  {"id": "caption", "question": "figure with the dashed exponential fit at 280, 300 and 320 K", "note": "fig-decay", "within": 5},
+  {"id": "error bars", "question": "how were the error bars obtained from repeated runs", "note": "u0013", "within": 5}
+]

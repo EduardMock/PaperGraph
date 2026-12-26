@@ -23,7 +23,7 @@ def test_hash_drift_detected(synced_cfg):
     assert "I3" in {v.code for v in run(synced_cfg)}
 
 def test_missing_vault_file(synced_cfg):
-    (synced_cfg.vault_path("MINI") / "reports/words.md").unlink()
+    (synced_cfg.vault_path("MINI") / "wiki/reports/words.md").unlink()
     assert [v.code for v in run(synced_cfg)] == ["I6"]
 
 def test_git_dir_in_vault(synced_cfg):
@@ -40,7 +40,7 @@ def test_findings_do_not_fail(cfg, repos, mini_dir):
     assert main(c + ["check", "MINI"]) == 0 and main(c + ["check", "MINI", "--strict"]) == 1
 
 def test_forbidden_string_only_in_generated_part(synced_cfg):
-    p = synced_cfg.vault_path("MINI") / "sections/introduction.md"
+    p = synced_cfg.vault_path("MINI") / "wiki/sections/introduction.md"
     original = p.read_text()
     p.write_text(original + "- [ ] my own task \\cite{x}\n")
     assert run(synced_cfg) == []

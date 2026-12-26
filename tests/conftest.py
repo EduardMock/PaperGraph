@@ -83,3 +83,18 @@ def synced_cfg(cfg) -> Config:
     from papergraph.sync import sync_paper
     sync_paper(cfg, "MINI")
     return cfg
+
+
+@pytest.fixture
+def built(cfg, repos) -> Config:
+    """A synced paper with a work clone, so `papergraph build` can run."""
+    from papergraph.sync import sync_paper
+    work = cfg.root / "work"
+    subprocess.run(["git", "clone", str(repos.remote), str(work)], check=True, capture_output=True)
+    git(work, "config", "user.name", "Test")
+    git(work, "config", "user.email", "test@example.org")
+    path = cfg.root / "config.toml"
+    path.write_text(path.read_text() + f"work_clone = {json.dumps(str(work))}\n")
+    c = load_config(path)
+    sync_paper(c, "MINI")
+    return c

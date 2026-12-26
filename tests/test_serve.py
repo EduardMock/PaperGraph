@@ -86,17 +86,17 @@ def test_resolve_graphic():
 def test_unit_and_image_endpoints(cfg):
     from papergraph.db import connect
     from papergraph.gitmirror import Mirror
-    from papergraph.serve import image_data, unit_data
+    from papergraph.serve import image_data, panel_data
     from papergraph.sync import sync_paper
     sync_paper(cfg, "MINI")
     conn = connect(cfg.db_path("MINI"))
     mirror, paper = Mirror(cfg.mirror_path("MINI")), cfg.papers["MINI"]
     fig = [u for u in current_units(conn, "figure") if u["file"] == "main.tex"][0]
     para = [u for u in current_units(conn, "paragraph") if u["file"] == "main.tex"][0]
-    u = unit_data(conn, paper, fig["id"], mirror)
+    u = panel_data(conn, paper, fig["id"], mirror)
     assert u["caption"] == "Peptide map. Colours mark clusters." and u["images"] == 1 and u["src"] == "a/plot.py"
-    assert "We show two results" in unit_data(conn, paper, para["id"], mirror)["text"]
-    assert unit_data(conn, paper, "nope", mirror) is None
+    assert "We show two results" in panel_data(conn, paper, para["id"], mirror)["text"]
+    assert panel_data(conn, paper, "nope", mirror) is None
     assert image_data(conn, fig["id"], 0, mirror, None) is None          # figures/pep.pdf is not in the repo
     assert image_data(conn, fig["id"], 5, mirror, None) is None
     conn.close()
@@ -125,7 +125,7 @@ def test_note_saved_through_page_reaches_vault(cfg):
         sec = [n for n in g["nodes"] if n["label"] == "sec:methods"][0]
         para = [n for n in g["nodes"] if n["kind"] == "paragraph"][0]
         assert post({"id": sec["id"], "body": "cut LDA?", "base_hash": sec["note_hash"]}) == {"status": "applied", "reason": None}
-        note_file = cfg.vault_path("MINI") / "sections/sec-methods.md"
+        note_file = cfg.vault_path("MINI") / "wiki/sections/sec-methods.md"
         assert note_file.read_text().rstrip().endswith("cut LDA?")
         # a stale base keeps both texts
         assert post({"id": sec["id"], "body": "second", "base_hash": "0" * 64})["reason"] == "stale-base"
@@ -155,7 +155,7 @@ def test_note_saved_through_page_reaches_vault(cfg):
         g = json.loads(urllib.request.urlopen(base + "/api/graph").read())
         assert [n["flag"] for n in g["nodes"] if n["id"] == para["id"]] == ["weak"]
         assert [(k["src"], k["dst"], k["label"]) for k in g["links"]] == [(para["id"], sec["id"], "needs this definition")]
-        marks = (cfg.vault_path("MINI") / "reports/marks.md").read_text()
+        marks = (cfg.vault_path("MINI") / "wiki/reports/marks.md").read_text()
         assert "weak" in marks and "needs this definition" in marks
         assert post({"id": g["links"][0]["id"]}, route="unlink")["status"] == "applied"
         assert post({"id": para["id"], "flag": None}, route="flag")["status"] == "applied"
@@ -163,9 +163,9 @@ def test_note_saved_through_page_reaches_vault(cfg):
         assert g["links"] == [] and all(n["flag"] is None for n in g["nodes"])
         # every graph node has a note: a paragraph note carries the flag as a tag and the link
         pnote = cfg.vault_path("MINI") / para["path"]
-        assert para["path"] == f"paragraphs/{para['id']}.md" and "type: paper-paragraph" in pnote.read_text()
+        assert para["path"] == f"wiki/paragraphs/{para['id']}.md" and "type: paper-paragraph" in pnote.read_text()
         post({"id": para["id"], "flag": "weak"}, route="flag"); post({"src": para["id"], "dst": sec["id"], "label": "why"}, route="link")
-        assert "flag/weak" in pnote.read_text() and "[[sections/sec-methods|Methods]] · why" in pnote.read_text()
+        assert "flag/weak" in pnote.read_text() and "[[wiki/sections/sec-methods|Methods]] · why" in pnote.read_text()
         assert post({"id": para["id"], "body": "my thought", "base_hash": None}) == {"status": "applied", "reason": None}
         assert pnote.read_text().rstrip().endswith("my thought")
         conn = connect(cfg.db_path("MINI"))
@@ -223,12 +223,12 @@ def test_stored_plain_text_is_not_converted_twice(conn):
     """A % in stored plain text is a percent sign, not the start of a LaTeX comment."""
     from papergraph.config import PaperConfig
     from pathlib import Path
-    from papergraph.serve import unit_data
+    from papergraph.serve import panel_data
     from helpers import snap
     snap(conn, "\\section{A}\\label{a}\nIt puts 94\\% of them right. The rest is noise.\n", "a1")
     paper = PaperConfig("X", "x", "main", "main.tex", None, Path("/nonexistent"), None, "observe", {}, {})
     para = current_units(conn, "paragraph")[0]
-    assert unit_data(conn, paper, para["id"])["text"] == "It puts 94% of them right. The rest is noise."
+    assert panel_data(conn, paper, para["id"])["text"] == "It puts 94% of them right. The rest is noise."
 
 
 def test_references_from_named_bib_files_and_bibitems(cfg, repos, mini_dir):

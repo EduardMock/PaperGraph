@@ -57,7 +57,7 @@ def test_word_budget_counts_subsections():
 def test_dismissed_stays_and_resolved(conn, mini_dir):
     fs = lint_docs([parse_tex((mini_dir / "spliced.tex").read_text(), "spliced.tex")], BIB)
     record_findings(conn, 1, fs)
-    fp0 = fingerprint(fs[0]); execute(conn, DismissFinding(fp0, "known"), "edm", "cli")
+    fp0 = fingerprint(fs[0]); execute(conn, DismissFinding(fp0, "known"), "author", "cli")
     record_findings(conn, 2, fs)
     assert conn.execute("SELECT status FROM findings WHERE fp=?", (fp0,)).fetchone()[0] == "dismissed"
     record_findings(conn, 3, [])
