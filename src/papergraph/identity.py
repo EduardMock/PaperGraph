@@ -21,7 +21,7 @@ class Match:
     new_key: str
     old_id: str | None
     score: float
-    how: str  # hash | fuzzy | new
+    how: str  # hash | hint | history | fuzzy | new
 
 
 def _by_ord(items: list[Item]) -> list[Item]:
@@ -57,16 +57,12 @@ def _hash_pass(old: list[Item], new: list[Item]) -> dict[str, tuple[str, float, 
 def _fuzzy_pass(old: list[Item], new: list[Item], min_ratio: float) -> dict[str, tuple[str, float, str]]:
     if not old or not new:
         return {}
-    scores = process.cdist(
-        [o.norm for o in old], [n.norm for n in new],
-        scorer=fuzz.ratio, score_cutoff=min_ratio, workers=1,
-    )
-    cands = []
-    for i, j in zip(*(scores >= min_ratio).nonzero()):
-        o, n = old[i], new[j]
-        raw = float(scores[i, j])
-        bonus = 1.0 if o.group == n.group else 0.0
-        cands.append((-(raw + bonus), abs(o.ord - n.ord), o.key, n.key, raw))
+    cands, texts = [], [n.norm for n in new]
+    for o in old:
+        for _, raw, j in process.extract(o.norm, texts, scorer=fuzz.ratio, score_cutoff=min_ratio, limit=None):
+            n = new[j]
+            bonus = 1.0 if o.group == n.group else 0.0
+            cands.append((-(raw + bonus), abs(o.ord - n.ord), o.key, n.key, raw))
     cands.sort(key=lambda c: c[:4])
     found: dict[str, tuple[str, float, str]] = {}
     used_old: set[str] = set()
@@ -78,8 +74,39 @@ def _fuzzy_pass(old: list[Item], new: list[Item], min_ratio: float) -> dict[str,
     return found
 
 
-def match_items(old: list[Item], new: list[Item], min_ratio: float = 85.0) -> list[Match]:
+def _hint_pass(old: list[Item], new: list[Item], hints: dict[str, list[str]]) -> dict[str, tuple[str, float, str]]:
+    """New items whose hash was announced for an old item that is still unmatched."""
+    free = {o.key for o in old}
+    found: dict[str, tuple[str, float, str]] = {}
+    for n in _by_ord(new):
+        okey = next((k for k in hints.get(n.text_hash, ()) if k in free), None)
+        if okey is not None:
+            free.discard(okey)
+            found[n.key] = (okey, 100.0, "hint")
+    return found
+
+
+def _history_pass(old: list[Item], new: list[Item], history: dict[str, set[str]]) -> dict[str, tuple[str, float, str]]:
+    """New items whose hash exactly one unmatched old item of the same group had in an earlier version."""
+    free = {o.key: o.group for o in old}
+    found: dict[str, tuple[str, float, str]] = {}
+    for n in _by_ord(new):
+        olds = [k for k in history.get(n.text_hash, ()) if free.get(k) == n.group]
+        if len(olds) == 1:
+            del free[olds[0]]
+            found[n.key] = (olds[0], 100.0, "history")
+    return found
+
+
+def match_items(old: list[Item], new: list[Item], min_ratio: float = 85.0, hints: dict[str, list[str]] | None = None,
+                history: dict[str, set[str]] | None = None) -> list[Match]:
+    """Match by hash, then by `hints` (hash -> old ids announced for it), then by `history` (hash -> old ids
+    that had it in an earlier version), then fuzzily."""
     found = _hash_pass(old, new)
+    for known, run in ((hints, _hint_pass), (history, _history_pass)):
+        if known:
+            used = {v[0] for v in found.values()}
+            found.update(run([o for o in old if o.key not in used], [n for n in new if n.key not in found], known))
     used_old = {v[0] for v in found.values()}
     rest_old = [o for o in old if o.key not in used_old]
     rest_new = [n for n in new if n.key not in found]

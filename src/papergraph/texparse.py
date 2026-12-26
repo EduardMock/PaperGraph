@@ -50,6 +50,16 @@ class Float:
 
 
 @dataclass(frozen=True)
+class Equation:
+    """A display-math environment that carries a \\label. It is no block: the text around it is cut
+    into paragraphs as if it were not listed here."""
+    labels: list[str]  # in order; an align can carry several
+    span: Span
+    line: int
+    section: int | None
+
+
+@dataclass(frozen=True)
 class Include:
     command: str  # input | include | subfile | import | subimport
     target: str  # the project path it resolved to, or the raw argument when not found
@@ -72,6 +82,7 @@ class ParsedDoc:
     labels: dict[str, int]  # label -> offset of the \label command
     body: Span
     includes: list[Include] = field(default_factory=list)
+    equations: list[Equation] = field(default_factory=list)
     # Set by parse_project for a file in a multi-file paper:
     part: str = ""  # main | si: the paper part of the file; "" = by position (first doc main, others si)
     outer: tuple[Open, ...] = ()  # sections of the including files open at the include point
@@ -102,6 +113,10 @@ _DISPLAY_ATOM = re.compile(
     r"|\\\[.*?\\\]|\$\$.*?\$\$",
     re.S,
 )
+# Environments that hold displayed equations; `subequations` wraps others and has its own label.
+EQUATION_ENVS = sorted(DISPLAY_ENVS | {"displaymath", "flalign", "flalign*", "alignat", "alignat*", "IEEEeqnarray",
+                                       "IEEEeqnarray*", "dmath", "dmath*", "subequations"})
+_EQUATION_BEGIN = re.compile(r"\\begin\s*\{(" + "|".join(re.escape(e) for e in EQUATION_ENVS) + r")\}")
 # Commands that carry no prose, with the number of brace arguments they take.
 _NO_PROSE = {
     "footnotetext": 1, "bibliography": 1, "bibliographystyle": 1, "label": 1, "vspace": 1, "hspace": 1,
@@ -109,6 +124,7 @@ _NO_PROSE = {
     "appendix": 0, "tableofcontents": 0, "centering": 0, "smallskip": 0, "medskip": 0, "bigskip": 0,
     "input": 1, "include": 1, "subfile": 1, "import": 2, "subimport": 2, "includeonly": 1,
     "printbibliography": 0, "addbibresource": 1, "nocite": 1,
+    "IfFileExists": 1, "InputIfFileExists": 1,  # the file name; the two branches can hold prose
 }
 _INCLUDE = re.compile(
     r"\\(input|include|subfile)\s*\{([^{}\n]*)\}"
@@ -193,7 +209,9 @@ def parse_tex(source: str, file: str, abstract_macro: str | None = None, include
               caption_of.get(fi))
         for fi, (kind, fspan, label, graphics, src, _) in enumerate(raw_floats)
     ]
-    return ParsedDoc(file, lx, sections, blocks, floats, labels, body, includes)
+    equations = [Equation(names, sp, line_of(lx, sp.start), section_at(sp.start))
+                 for names, sp in _equations(m, body, _skipped(m, body))]
+    return ParsedDoc(file, lx, sections, blocks, floats, labels, body, includes, equations)
 
 
 # ---------------------------------------------------------------- multi-file papers
@@ -437,6 +455,24 @@ def _floats(lx: LexResult, body: Span, headings):
             cap = Span(cm.end(), close if close is not None else (em.start() if em else span.end))
         kind = "table" if "table" in fm.group(1).lower() else "figure"
         out.append((kind, span, lm.group(1).strip() if lm else None, graphics, src, cap))
+    return out
+
+
+def _equations(m: str, body: Span, skipped: list[Span]) -> list[tuple[list[str], Span]]:
+    """(labels, span) of each outermost display-math environment with a label. One that does not close
+    before a heading or the next environment of its name is damaged and left out."""
+    out: list[tuple[list[str], Span]] = []
+    pos = body.start
+    while em := _EQUATION_BEGIN.search(m, pos, body.end):
+        pos = em.end()
+        name = re.escape(em.group(1))
+        close = re.compile(r"\\(begin|end)\s*\{" + name + r"\}|" + _HEADING.pattern).search(m, em.end(), body.end)
+        if close is None or close.group(1) != "end":
+            continue
+        pos = close.end()
+        labels = [x.strip() for x in _LABEL.findall(m, em.end(), close.start()) if x.strip()]
+        if labels and not any(s.start <= em.start() < s.end for s in skipped):
+            out.append((labels, Span(em.start(), close.end())))
     return out
 
 

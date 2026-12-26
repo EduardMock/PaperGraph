@@ -7,3 +7,5 @@ dependencies:
   - pylatexenc
   - rapidfuzz
   - pytest
+  - pip:
+      - "mcp>=2"   # only for `papergraph mcp` and its tests

@@ -33,7 +33,7 @@ _TEXT_WRAPPERS = re.compile(r"\\(?:texttt|mbox|hbox|textsf|textrm|textup|textnor
 _SPACE_BEFORE = re.compile(r"\s+([.,;:!?)\]])")
 _AMP = "\ue000"  # stands in for an escaped ampersand while alignment marks are removed
 EQUATION = "[equation]"
-TEXT_VERSION = "5"   # bump when to_plain changes, so stored plain text is refreshed on the next sync
+TEXT_VERSION = "6"   # bump when to_plain or the parser changes, so the next sync re-parses the stored commit
 _TEXT_MACRO = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\([A-Za-z]+)\}?\s*\{([^{}\\%\n]*)\}")
 _MACRO_USE = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])(?:\{\})?")
 
@@ -46,6 +46,16 @@ def normalize(tex: str) -> str:
 
 def text_hash(tex: str) -> str:
     return hashlib.sha256(normalize(tex).encode("utf-8")).hexdigest()
+
+
+def lf(text: str) -> str:
+    """Text with Unix line ends, as edits are stored and vault files are written."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def same_tex(a: str, b: str) -> bool:
+    """Equal raw texts, whatever their line ends and outer white space."""
+    return lf(a).strip() == lf(b).strip()
 
 
 def _clean(text: str) -> str:

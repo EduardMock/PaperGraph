@@ -32,3 +32,14 @@ def test_one_to_one_and_new():
     new = [it("n0", "Alpha beta gamma delta."), it("n1", "Alpha beta gamma delta!"), it("n2", "Unrelated words entirely here.")]
     m = match_items(old, new)
     assert [x.old_id for x in m] == ["s00001", None, None] and m[2].how == "new"
+
+
+def test_hint_and_history_passes():
+    from papergraph.identity import Item, match_items
+    old = [Item("a", "h1", "alpha", "f", 0), Item("b", "h2", "beta", "f", 1), Item("c", "h3", "gamma", "g", 2)]
+    new = [Item("0", "n1", "xxxxxxxx", "f", 0), Item("1", "n2", "yyyyyyyy", "f", 1), Item("2", "n3", "zzzzzzzz", "g", 2)]
+    got = match_items(old, new, hints={"n1": ["b"]}, history={"n2": {"a", "c"}, "n3": {"a"}})
+    # n2 is an earlier text of a and c, but only a is in its file; n3 belonged to a, which is in another file
+    assert [(m.old_id, m.how) for m in got] == [("b", "hint"), ("a", "history"), (None, "new")]
+    two = match_items(old[:2], new[:1], history={"n1": {"a", "b"}})
+    assert two[0].old_id is None                               # ambiguous: no guess
