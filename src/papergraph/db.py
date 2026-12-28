@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS renderings(id INTEGER PRIMARY KEY, unit_id TEXT NOT N
   reviewer TEXT NOT NULL, edit_id TEXT NOT NULL UNIQUE, commit_sha TEXT NOT NULL, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS evidence_values(kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind, name));
 CREATE TABLE IF NOT EXISTS unit_content(unit_id TEXT PRIMARY KEY, digest TEXT NOT NULL, snapshot_id INTEGER);
+CREATE TABLE IF NOT EXISTS literature_notes(file TEXT PRIMARY KEY, body TEXT NOT NULL, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS literature_refs(id TEXT PRIMARY KEY, doi TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL,
+  seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS splits(unit_id TEXT PRIMARY KEY, origin_id TEXT NOT NULL, origin_hash TEXT NOT NULL, seq INTEGER NOT NULL);
 """ + "".join(f"""
 CREATE TRIGGER IF NOT EXISTS {t}_no_{what.lower()} BEFORE {what} ON {t} BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;"""

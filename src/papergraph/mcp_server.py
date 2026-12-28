@@ -23,10 +23,12 @@ from papergraph.config import Config, PaperConfig
 from papergraph.corpus import allowed_papers, find, found_lines
 from papergraph.db import connect
 from papergraph.phrases import load_profile, phrases_data, phrases_lines, style_of
-from papergraph.query import (context_data, edits_data, like_text, map_data, map_lines, refs_data, refs_lines, state_data,
+from papergraph.literature import Library
+from papergraph.query import (context_data, edits_data, like_text, literature_data, literature_lines, map_data, map_lines,
+                              positioning_data, positioning_lines, refs_data, refs_lines, state_data,
                               state_lines, unit_data, writer_data, writer_lines)
 from papergraph.store import current_snapshot
-from papergraph.sync import Locked, append_note, run_command, sync_paper
+from papergraph.sync import Locked, append_note, ingest_reviews, run_command, sync_paper
 from papergraph.vault.render import REPORTED_SNAPSHOTS
 from papergraph.vault.writer import index_problem
 
@@ -166,6 +168,35 @@ def make_server(cfg: Config) -> MCPServer:
         the sentences that cite this key and the keys cited beside it."""
         with store(paper) as (conn, p):
             return "\n".join(refs_lines(refs_data(conn, p, key or None)))
+
+    @tool
+    def literature(paper: str, key: str = "", section: str = "", find: str = "") -> str:
+        """Cited papers with their Zotero item, whether their text is indexed, and the claims of literature review notes,
+        each with its source level. `key` is one citation key or DOI, `section` a regular expression as in `map`.
+        `find` (with `key`) gives the passages of the index for the words of a claim, and the review claims only when there
+        is none. A review claim is no passage. One marked SECONDARY SOURCE or ABSTRACT ONLY was not read in the paper."""
+        if key and section:
+            raise ValueError("give a key or a section, not both")
+        with store(paper) as (conn, p):
+            return "\n".join(literature_lines(literature_data(
+                conn, p, Library(cfg.zotero_dir, cfg.zotpilot_chroma), key or None, section or None, find or None)))
+
+    @tool
+    def positioning(paper: str) -> str:
+        """Input for the positioning table: the closest papers with what they did, what none of them did, and what is known
+        across the papers, each finding with the entries it rests on and their source levels."""
+        with store(paper) as (conn, p):
+            return "\n".join(positioning_lines(positioning_data(conn, p)))
+
+    @tool
+    def ingest(paper: str, path: str, action: Literal["add", "check", "remove"]) -> str:
+        """Literature review notes in the form of docs/LITERATURE.md, a file or a folder. add: store them, or update the stored
+        ones. check: only say what is wrong. remove: take the stored notes of this path out again. All files or none."""
+        synced(paper)
+        status, lines = ingest_reviews(cfg, paper, Path(path), "mcp", check=action == "check", remove=action == "remove")
+        if status == "rejected":
+            raise ValueError("\n".join(lines))
+        return "\n".join(lines)
 
     @tool
     def changes(paper: str, since: str = "", last: int = REPORTED_SNAPSHOTS) -> str:

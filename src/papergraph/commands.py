@@ -10,6 +10,7 @@ from typing import Any
 
 from papergraph.db import exact_digest, next_id
 from papergraph.gitmirror import CommitInfo, build_edits
+from papergraph.literature import review_problems, store_reviews, stored_reviews
 from papergraph.store import (EDITABLE_KINDS, acceptances, accepted_versions, applied_renderings, apply_snapshot,
                               current_snapshot, open_edit, released, unit_raw)
 from papergraph.texparse import ParsedDoc
@@ -132,6 +133,12 @@ class RecordRendering:
     reviewer: str                  # who reviewed it
     edit_id: str
     commit_sha: str
+
+
+@dataclass(frozen=True)
+class IngestLiterature:
+    files: dict[str, str | None]         # absolute path of a review note -> its text; None takes the stored note out
+    sources: dict[str, dict[str, str]]   # name of a source (.bib, Zotero) -> {citation key: DOI}
 
 
 @dataclass(frozen=True)
@@ -406,6 +413,20 @@ def _decide_edit(conn: sqlite3.Connection, cmd: DecideEdit, seq: int) -> tuple[s
     return "applied", None
 
 
+def _ingest_literature(conn: sqlite3.Connection, cmd: IngestLiterature, seq: int) -> tuple[str, str | None]:
+    """All files or none: a finding of one file can rest on an entry of another."""
+    old = stored_reviews(conn)
+    if unknown := sorted(f for f, body in cmd.files.items() if body is None and f not in old):
+        return "rejected", f"no stored review note {', '.join(unknown)}"
+    now = {f: body for f, body in {**old, **cmd.files}.items() if body is not None}
+    if now == old:
+        return "noop", "the review notes are the stored ones"
+    if problems := review_problems(now, {f for f, body in now.items() if old.get(f) != body}, cmd.sources):
+        return "rejected", "\n".join([f"{len(problems)} problems, nothing was stored", *problems])
+    store_reviews(conn, now, seq)
+    return "applied", None
+
+
 def _sync_snapshot(conn: sqlite3.Connection, cmd: SyncSnapshot, seq: int) -> tuple[str, str | None]:
     if conn.execute("SELECT 1 FROM snapshots WHERE sha=?", (cmd.commit.sha,)).fetchone() and not cmd.reparse:
         return "noop", "known sha"
@@ -428,6 +449,7 @@ HANDLERS: dict[type, Handler] = {
     ProposeEdit: _propose_edit,
     WithdrawEdit: _withdraw_edit,
     DecideEdit: _decide_edit,
+    IngestLiterature: _ingest_literature,
 }
 
 # Event payload per command type; the default is dataclasses.asdict. Never paper text.
@@ -437,6 +459,7 @@ PAYLOADS: dict[type, Callable[[Any], dict]] = {
     ProposeEdit: lambda c: {"unit_id": c.unit_id, "len": len(c.new_tex), "base_hash": c.base_hash,
                             "origin": c.origin, "allow_anchors": bool(c.allow_anchors),
                             **({"record": dataclasses.asdict(c.record)} if c.record is not None else {})},
+    IngestLiterature: lambda c: {"files": {f: exact_digest(b) if b is not None else None for f, b in c.files.items()}},
     SyncSnapshot: lambda c: {
         "sha": c.commit.sha,
         "files": [d.file for d in c.docs],

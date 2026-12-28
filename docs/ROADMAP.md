@@ -45,6 +45,7 @@ PaperGraph is built in phases. Each phase ends with working software. The rules 
 
 - `references.bib` joined with the sentences that cite each key.
 - Optional, read-only: Zotero (item, abstract, highlights, notes, PDF) and the ZotPilot index (passages).
+- Literature review notes: `papergraph ingest` and `papergraph literature`, notes in `wiki/literature/`. Form: [LITERATURE.md](LITERATURE.md).
 
 ## Phase 4b: Round trip
 

@@ -27,6 +27,7 @@ with an agent. Text changes reach the paper only through `papergraph build`, as 
 | Real manuscripts in the repo | Never. Tests use synthetic `.tex` fixtures and the made-up paper in `examples/demo`. `scripts/export_fixture.py` exports a real tree into the git-ignored `state/fixtures/` for local checks |
 | LLM | None is called. A writing agent uses the command line or the agent server from outside |
 | Literature | Zotero databases and ZotPilot index, read-only |
+| Literature review notes | Files of the author or an agent in a strict form ([LITERATURE.md](LITERATURE.md)). The text is stored whole and read on every question, so there is no second copy that can differ. A claim carries its source level in every answer and is never called a passage |
 
 ## Units and identity
 
@@ -60,6 +61,7 @@ Violations set the exit code. Paper findings (damage, lint) are listed and chang
 | Core | `meta`, `id_seq`, `events`, `snapshots`, `units`, `sentences`, `unit_history`, `refs`, `todos`, `dormant`, `findings`, `notes`, `section_settings`, `vault_files`, `sync_runs`, full-text table `fts` |
 | Annotations | `flags`, `user_links` |
 | Round trip | `unit_raw`, `bullets`, `bullet_versions`, `renderings`, `evidence_values`, `unit_content`, `splits`, `prepared_files`, `edits`, `identity_hints`, `build_baselines` ([ROUNDTRIP.md](ROUNDTRIP.md), "Store") |
+| Literature | `literature_notes`, `literature_refs` |
 
 `db.connect` upgrades an older store when it opens it. Two stores of older versions are in `tests/fixtures/upgrade/`.
 

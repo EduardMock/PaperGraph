@@ -7,17 +7,21 @@ import os
 import sqlite3
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
-from papergraph.commands import STALE_EDIT, DecideEdit, SetNote, SetSectionMode, SetWordTarget, SyncSnapshot, execute, raw_hash
+from papergraph.commands import STALE_EDIT, DecideEdit, IngestLiterature, SetNote, SetSectionMode, SetWordTarget, SyncSnapshot, execute, raw_hash
 from papergraph.config import Config, PaperConfig
 from papergraph.db import connect
 from papergraph.dependencies import refresh_evidence
 from papergraph.gitmirror import Mirror
 from papergraph.lint import bind_units, lint_docs, record_findings
+from papergraph.literature import (LEVELS, Library, read_dois, read_review, refresh_dois, review_files, review_problems,
+                                   stored_reviews)
 from papergraph.store import EDITABLE_KINDS, SnapshotStats, current_snapshot, current_units, last_stats, unit_raw
 from papergraph.textnorm import TEXT_VERSION, same_tex, text_hash, to_plain
 from papergraph.texitems import bib_files, bib_items, parse_bib_keys
@@ -261,6 +265,7 @@ def sync_locked(cfg: Config, paper: PaperConfig, force: bool, fetch: bool) -> Sy
                 stats = _snapshot(conn, mirror, paper, who, store=new_sha)
             refresh_evidence(conn, mirror, paper)
             changed = stats is not None
+            refresh_dois(conn, mirror, current_snapshot(conn)["sha"])
             _flag_conflicts(conn, before, who)
             _apply_settings(conn, paper, who)
             write = write_projection(conn, cfg, paper, sha)
@@ -350,6 +355,44 @@ def append_note(cfg: Config, key: str, owner_id: str, text: str, base_hash: str 
             raise ValueError(f"the note of {owner_id} is not the one you have read; read the unit again")
         return SetNote(owner_id, f"{row[0] if row else ''}\n\n{text}".strip(), base_hash)
     return run_command(cfg, key, make, surface)
+
+
+def ingest_reviews(cfg: Config, key: str, path: Path, surface: str, *, check: bool = False, remove: bool = False) -> tuple[str, list[str]]:
+    """Take in the literature review notes at `path`, a file or a folder. `check` only looks for problems, `remove` takes the
+    stored notes of this path out again. Returns (status, lines); all files are taken or none."""
+    path, mirror = Path(os.path.abspath(path.expanduser())), Mirror(cfg.mirror_path(key))
+    texts, left_out = ({}, []) if remove else review_files(path)
+    here = lambda conn: [f for f in stored_reviews(conn) if f == str(path) or Path(f).is_relative_to(path)]
+
+    def make(conn: sqlite3.Connection) -> IngestLiterature:
+        if (snap := current_snapshot(conn)) is None:
+            raise ValueError(f"{key} has no snapshot yet. Run sync first")
+        if remove:
+            if not here(conn):
+                raise ValueError(f"no stored review note at {path}")
+            return IngestLiterature(dict.fromkeys(here(conn)), {})
+        keys = {p["key"] for t in texts.values() for p in read_review(t)[0] if p["key"]}
+        dois = (read_dois if check else refresh_dois)(conn, mirror, snap["sha"])
+        return IngestLiterature(texts, {"the .bib": dois, "Zotero": {k: i["doi"] for k, i in Library(cfg.zotero_dir).items(keys).items()}})
+    conn = connect(cfg.db_path(key))
+    try:
+        gone = [f for f in here(conn) if not remove and f not in texts]
+        if check:
+            problems = review_problems({**stored_reviews(conn), **texts}, set(texts), make(conn).sources)
+            status, reason = ("rejected", "\n".join([f"{len(problems)} problems", *problems])) if problems else ("ok", "nothing was stored")
+    finally:
+        conn.close()
+    if not check:
+        status, reason = run_command(cfg, key, make, surface)
+    read = [read_review(t) for t in texts.values()]
+    levels = Counter(c["source"] for papers, _, _ in read for p in papers for c in p["claims"])
+    lines = [f"{status}" + (f": {reason}" if reason else "")]
+    if texts:
+        lines.append(f"{len(texts)} files: {sum(len(p) for p, _, _ in read)} entries, {sum(levels.values())} claims "
+                     f"({', '.join(f'{levels[x]} {x}' for x in LEVELS)}), {sum(len(f) for _, f, _ in read)} findings")
+    lines += [f"left out, no `type: literature-review`: {', '.join(left_out)}"] if left_out else []
+    lines += [f"still stored, but not at this place any more: {f} (take it out with --remove)" for f in gone]
+    return status, lines
 
 
 def _record_run(conn: sqlite3.Connection, started: str, sha: str | None, files_written: int | None, status: str) -> None:

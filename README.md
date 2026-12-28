@@ -221,6 +221,8 @@ refer to it. It is changed through its paragraph.
 | `context KEY UNIT [--for-writer]` | what is needed to revise a paragraph, or to write it from its bullets | changes nothing |
 | `refs KEY [--key CITEKEY]` | keys cited together, across sections or once. For one key, every sentence that cites it | changes nothing |
 | `search KEY TEXT`, `show KEY FILE:LINE`, `todos KEY` | full-text search, the unit at a line, all todos | changes nothing |
+| `literature KEY [--key K] [--section REGEX] [--findings]` | what is known of the cited papers: Zotero item, index, claims of review notes with their source level. Lists the keys that nobody has read | changes nothing |
+| `ingest KEY PATH [--check]` | takes in literature review notes ([form](docs/LITERATURE.md)) | `ingest KEY PATH --remove` |
 | `changes KEY [--since SHA] [--last N]` | what each version changed, and your commands in between | changes nothing |
 | `state KEY [--unit U] [--style S]` | is the prose of each paragraph missing, current, stale or changed by you, and may it be replaced | changes nothing |
 | `phrases KEY [UNIT]` | how the sentences are built, next to a style | changes nothing |
@@ -235,7 +237,7 @@ refer to it. It is changed through its paragraph.
 | `dismiss KEY FINGERPRINT --reason TEXT` | hides a finding for good | none |
 | `mcp` | the server for a writing agent | see the tools |
 
-`map`, `unit`, `context`, `refs`, `state`, `phrases`, `changes` and `corpus find` print JSON with `--json`.
+`map`, `unit`, `context`, `refs`, `literature`, `state`, `phrases`, `changes` and `corpus find` print JSON with `--json`.
 
 ## Rewrite the paper from the vault
 
@@ -400,7 +402,7 @@ flowchart LR
 | `frontend/` | the React app (Vite); its build is committed in `src/papergraph/web/` |
 | `examples/demo/` | a made-up paper for the demo and the screenshots |
 | `scripts/` | demo, app watchdog, vault mount, fixture export |
-| `docs/` | [DESIGN.md](docs/DESIGN.md), [ROUNDTRIP.md](docs/ROUNDTRIP.md), [ROADMAP.md](docs/ROADMAP.md), screenshots |
+| `docs/` | [DESIGN.md](docs/DESIGN.md), [ROUNDTRIP.md](docs/ROUNDTRIP.md), [LITERATURE.md](docs/LITERATURE.md), [ROADMAP.md](docs/ROADMAP.md), screenshots |
 | `config.example.toml` | the configuration template; your `config.toml` is git-ignored |
 | `state/`, `logs/`, `local/` | mirrors, databases, caches, local settings (all git-ignored) |
 

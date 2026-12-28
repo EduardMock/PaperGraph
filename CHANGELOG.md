@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Literature review notes.** `papergraph ingest` checks and stores notes in the form of `docs/LITERATURE.md`. `papergraph literature`
+  gives their claims next to the Zotero item, with the source level of each, and lists the cited papers that nobody has read.
+  `--findings` gives the input of a positioning table. The vault has a note per reviewed paper in `wiki/literature/`.
+- **Agent server.** New tools `literature`, `positioning` and `ingest`.
+
 ## 0.3.0 (December 2026)
 
 New:

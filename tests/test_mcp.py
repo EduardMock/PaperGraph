@@ -29,7 +29,8 @@ def caller(cfg):
 
 def test_every_tool_is_there(built):
     names = {t.name for t in asyncio.run(make_server(built).list_tools())}
-    assert names == {"papers", "map", "unit", "context", "state", "writer", "phrases", "corpus_find", "refs", "changes", "edits",
+    assert names == {"papers", "map", "unit", "context", "state", "writer", "phrases", "corpus_find", "refs", "literature",
+                     "positioning", "ingest", "changes", "edits",
                      "annotate", "bullets", "edit", "build", "sync"}
 
 

@@ -1,5 +1,5 @@
-"""Command line: `papergraph sync|todos|search|dismiss|show|check|serve|unit|edit|edits|bullets|state|build|changes|map|refs|context|
-phrases|corpus|prepare|mcp`."""
+"""Command line: `papergraph sync|todos|search|dismiss|show|check|serve|unit|edit|edits|bullets|state|build|changes|map|refs|literature|ingest|
+context|phrases|corpus|prepare|mcp`."""
 from __future__ import annotations
 
 import argparse
@@ -20,11 +20,12 @@ from papergraph.gitmirror import Mirror
 from papergraph.invariants import check_invariants
 from papergraph.literature import Library
 from papergraph.phrases import PARTS, load_profile, phrases_data, phrases_lines, style_of
-from papergraph.query import (context_data, edits_data, like_text, map_data, map_lines, refs_data, refs_lines, state_data, state_lines,
+from papergraph.query import (context_data, edits_data, like_text, literature_data, literature_lines, map_data, map_lines, positioning_data,
+                              positioning_lines, refs_data, refs_lines, state_data, state_lines,
                               unit_data, unit_lines, writer_data, writer_lines)
 from papergraph.serve import DEFAULT_PORT, serve, web_actions
 from papergraph.store import current_sentences, current_units, search, unit_raw
-from papergraph.sync import Locked, actor, run_command, sync_paper
+from papergraph.sync import Locked, actor, ingest_reviews, run_command, sync_paper
 from papergraph.vault.render import REPORTED_SNAPSHOTS
 from papergraph.vault.writer import index_problem
 
@@ -107,6 +108,20 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("key")
     s.add_argument("--key", dest="cite", metavar="K", help="one citation key with its sentences")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("literature", help="cited papers with their Zotero item, index state and review claims, and the findings across papers")
+    s.add_argument("key")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--key", dest="cite", metavar="K", help="one citation key or DOI")
+    g.add_argument("--section", metavar="RX", help="only papers cited in a section whose title or label matches")
+    g.add_argument("--findings", action="store_true", help="the closest papers and the findings across papers, for the positioning table")
+    s.add_argument("--find", metavar="TEXT", help="with --key: passages of the index for these words, else the review claims")
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("ingest", help="take in literature review notes, a file or a folder (form: docs/LITERATURE.md)")
+    s.add_argument("key")
+    s.add_argument("path", type=Path)
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--check", action="store_true", help="only say what is wrong, store nothing")
+    g.add_argument("--remove", action="store_true", help="take the stored notes of this path out again")
     s = sub.add_parser("context", help="everything needed to rewrite one paragraph or the abstract")
     s.add_argument("key")
     s.add_argument("unit")
@@ -276,6 +291,25 @@ def _ask(conn: sqlite3.Connection, paper: PaperConfig, a: argparse.Namespace) ->
         return 1
 
 
+def _literature(conn: sqlite3.Connection, cfg: Config, a: argparse.Namespace) -> int:
+    if a.findings:
+        if a.find:
+            raise ValueError("--find needs --key")
+        return _show_answer(a, positioning_data(conn, cfg.papers[a.key]), positioning_lines)
+    try:
+        library = Library(cfg.zotero_dir, cfg.zotpilot_chroma)
+        return _show_answer(a, literature_data(conn, cfg.papers[a.key], library, a.cite, a.section, a.find), literature_lines)
+    except LookupError as e:
+        print(f"papergraph: {e}", file=sys.stderr)
+        return 1
+
+
+def _ingest(cfg: Config, a: argparse.Namespace) -> int:
+    status, lines = ingest_reviews(cfg, a.key, a.path, "cli", check=a.check, remove=a.remove)
+    print("\n".join(lines), file=sys.stderr if status == "rejected" else sys.stdout)
+    return 1 if status == "rejected" else 0
+
+
 def _corpus(a: argparse.Namespace) -> int:
     """`corpus build` and `corpus find`. The config is read only for --paper."""
     from papergraph.corpus import allowed_papers, build, find, found_lines
@@ -430,10 +464,14 @@ def _main(a: argparse.Namespace) -> int:
         return _build(cfg, a)
     if a.command in ("edit", "bullets"):
         return _write(cfg, a)
+    if a.command == "ingest":
+        return _ingest(cfg, a)
     conn = connect(cfg.db_path(a.key))
     try:
         if a.command in ("unit", "context", "map", "refs", "state", "phrases"):
             return _ask(conn, cfg.papers[a.key], a)
+        if a.command == "literature":
+            return _literature(conn, cfg, a)
         return _QUERIES[a.command](conn, a)
     finally:
         conn.close()
