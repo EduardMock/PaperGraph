@@ -17,6 +17,7 @@ from papergraph.changes import FIRST_WORDS
 from papergraph.commands import bullets_base, raw_hash
 from papergraph.config import PaperConfig
 from papergraph.dependencies import rendering_states
+from papergraph.literature import Library, level_text, lookup, named, normal_doi, origin_text, reviews
 from papergraph.phrases import is_prose, load_profile, paper_text, style_of, target_lines, target_of, unit_part, unit_profile
 from papergraph.store import EDITABLE_KINDS, accepted_versions, bullet_versions, open_edit, unit_labels
 from papergraph.texlex import lex
@@ -290,6 +291,134 @@ def refs_lines(data: dict) -> list[str]:
         for s in d["sections"] or ["(no section)"]:
             per.setdefault(s, []).append(k)
     return out + [f"- {s}: {', '.join(ks)}" for s, ks in per.items()]
+
+
+# ---------------------------------------------------------------- literature: Zotero, index and review notes
+
+def literature_data(conn: sqlite3.Connection, paper: PaperConfig, library: Library, key: str | None = None,
+                    section: str | None = None, find: str | None = None) -> dict:
+    """Per citation key: where it is cited, its Zotero item, whether its text is indexed, and the claims of the review notes. Of
+    the whole paper, with the reviewed papers that it does not cite, of the units that `section` matches (as in
+    `map_data`), or of one `key` or DOI. `find` looks for the words of a claim in one paper (literature.lookup)."""
+    if find and key is None:
+        raise ValueError("the words to find need a key")
+    refs, cited = reviews(conn)[0], refs_data(conn, paper)
+    keys = list(cited["keys"])
+    if section is not None:
+        units = map_data(conn, paper, section)["units"]
+        if not units:
+            raise LookupError(f"no section matches {section!r}")
+        inside = {k for u in units for k in u["cites"]}
+        keys = [k for k in keys if k in inside]
+    if key is not None:
+        r = named(refs, key)
+        keys = [k for k in keys if k == key or r is not None and k in r["keys"]] or ([key] if r is None else [])
+        if r is None and key not in cited["keys"]:
+            raise LookupError(f"{key} is not cited in the current version and has no review note")
+    alone = [r for r in refs if not set(r["keys"]) & set(cited["keys"])] if section is None else []
+    alone = [r for r in alone if key is None or r is named(refs, key)]
+    items, indexed = library.items({*keys, *(k for r in alone for k in r["keys"])}), library.indexed()
+
+    def entry(k: str, r: dict | None) -> dict:
+        here = cited["keys"].get(k, {"sections": [], "contexts": []})
+        z = items.get(k)
+        return {"key": k, "doi": r["doi"] if r else z["doi"] if z else "", "title": r["title"] if r else "", "cited": bool(here["contexts"]),
+                "sections": here["sections"], "units": list(dict.fromkeys(c["unit"] for c in here["contexts"])),
+                "together": [next(x for x in t["keys"] if x != k) for t in cited["together"] if k in t["keys"]],
+                "zotero": {x: z[x] for x in ("uri", "pdf_uri", "has_pdf")} | {"has_abstract": bool(z["abstract"])} if z else None,
+                "indexed": k in indexed, "remarks": r["remarks"] if r else [], "claims": [{"level": level_text(c), **c} for c in r["claims"]] if r else []}
+    papers = [entry(k, named(refs, k)) for k in keys] + [entry(r["key"], r) for r in alone]
+    return {"paper": paper.key, "sha": cited["sha"], "section": section, "index_available": bool(indexed), "papers": papers,
+            "unread": [p["key"] for p in papers if p["cited"] and not p["claims"] and not p["indexed"]],
+            "weak": [p["key"] for p in papers if p["cited"] and p["claims"] and not p["indexed"] and all(c["source"] != "full text" for c in p["claims"])],
+            **({"find": find, "found": lookup(conn, library, papers[0]["key"] or key, find)} if find else {})}
+
+
+def claim_lines(c: dict) -> list[str]:
+    """A claim of a review note, never without its source level."""
+    return [f"- [{level_text(c)}] {c['statement']}", f"  scope: {c['scope']}" + (f". About: {c['about']}" if c["about"] else ""),
+            *([f"  quote: \"{c['quote']}\""] if c["quote"] else []), f"  from {origin_text(c['origin'])}"]
+
+
+def literature_lines(data: dict) -> list[str]:
+    papers = data["papers"]
+    out = [f"# {len(papers)} papers, {sum(bool(p['claims']) for p in papers)} with review claims, {sum(p['indexed'] for p in papers)} with indexed full text",
+           f"No review note and no indexed full text: {', '.join(data['unread']) or 'none'}",
+           f"Cited, and nobody read the full text as a whole: {', '.join(data['weak']) or 'none'}"]
+    if not data["index_available"]:
+        out.append("No search index can be read, so no paper counts as indexed.")
+    for p in papers:
+        out += ["", f"## {p['key'] or p['doi']}" + (f": {p['title']}" if p["title"] else ""),
+                f"cited in {', '.join(p['sections']) or 'no section'} ({', '.join(p['units'])})" if p["cited"] else "not cited in the draft"]
+        out += [f"cited together with {', '.join(p['together'])}"] if p["together"] else []
+        out += [f"DOI {p['doi']}"] if p["doi"] else []
+        z = p["zotero"]
+        out.append((f"Zotero {z['uri']}, PDF: {'yes' if z['has_pdf'] else 'no'}, abstract: {'yes' if z['has_abstract'] else 'no'}" if z else "not found in Zotero")
+                   + f", indexed: {'yes' if p['indexed'] else 'no'}")
+        out += [x for c in p["claims"] for x in claim_lines(c)] or ["no review claims"]
+        out += [f"remark of the reviewer, no statement of the paper: {x}" for x in p["remarks"]]
+    if "find" in data:
+        out += ["", f"## Found for: {data['find']}"]
+        for f in data["found"]:
+            out += claim_lines(f) if f["found"] == "review note" else [f"- [passage of the index, p. {f['page']}] {f['text']}"]
+        if not data["found"]:
+            out.append("nothing: no passage in the index and no review claim")
+        elif data["found"][0]["found"] == "review note":
+            out.append("The index has no passage for these words. These are claims of review notes, not passages.")
+    return out
+
+
+def positioning_data(conn: sqlite3.Connection, paper: PaperConfig) -> dict:
+    """The findings across papers with the entries they rest on, for the positioning table. `closest` are the papers that a
+    finding of the kind `novelty` names one by one; a finding on `all` entries of its file names none."""
+    refs, findings = reviews(conn)
+    cited, by_name = refs_data(conn, paper)["keys"], {r["doi"] or r["key"]: r for r in refs}
+    out, closest = [], []
+    for f in findings:
+        supports = []
+        for s in f["rests_on"]:
+            r = by_name[s["name"]]
+            claims = [c for c in r["claims"] if s["claim"] is None or c["origin"] == s["claim"]]
+            supports.append({"key": r["key"], "doi": r["doi"], "title": r["title"], "claim": s["claim"]["claim"] if s["claim"] else None,
+                             "levels": list(dict.fromkeys(c["source"] for c in claims)), "secondary": any(c["secondary"] for c in claims)})
+            if f["kind"] == "novelty" and not f["whole_file"] and r not in closest:
+                closest.append(r)
+        out.append({**{k: f[k] for k in ("kind", "statement", "remark", "whole_file", "origin")}, "supports": supports,
+                    "secondary": any(s["secondary"] for s in supports)})
+    return {"paper": paper.key, "findings": out, "closest": [
+        {**{k: r[k] for k in ("key", "doi", "title", "authors", "year", "journal")}, "cited": any(k in cited for k in r["keys"]),
+         "claims": [{"level": level_text(c), **c} for c in r["claims"]]} for r in closest]}
+
+
+def support_text(s: dict) -> str:
+    return (s["key"] or s["doi"]) + (f" claim {s['claim']}" if s["claim"] else "") + \
+        f" ({', '.join(x.upper() if x != 'full text' else x for x in s['levels']) or 'NOT READ'})"
+
+
+def rests_text(f: dict) -> str:
+    """The support of a finding on all entries of its file: how many, and how many of them were not read in full."""
+    return f"all {len(f['supports'])} entries of its file, {sum('full text' not in s['levels'] for s in f['supports'])} of them without a claim from the full text"
+
+
+def positioning_lines(data: dict) -> list[str]:
+    out = [f"# Positioning: {len(data['closest'])} closest papers, {len(data['findings'])} findings", "", "## Closest papers: what they did"]
+    for p in data["closest"]:
+        out += ["", f"### {p['key'] or p['doi']}: {p['title']}" + (f" ({p['year']})" if p["year"] else "") + ("" if p["cited"] else ", NOT CITED in the draft"),
+                *([x for c in p["claims"] for x in claim_lines(c)] or ["NOT READ: the review note has only the record"])]
+    out += [] if data["closest"] else ["(none: no finding of the kind novelty names single papers)"]
+    for title, kinds in (("What none of them did", ("novelty", "gap")), ("What is known, do not claim it as new", ("known",)),
+                         ("Patterns and reasons across the papers", ("pattern", "reason"))):
+        out += ["", f"## {title}"]
+        mine = [f for k in kinds for f in data["findings"] if f["kind"] == k]
+        for f in mine:
+            out += [f"- [{f['kind']}] {f['statement']}",
+                    "  rests on " + (rests_text(f) if f["whole_file"] else ", ".join(map(support_text, f["supports"])))]
+            out += [f"  remark: {f['remark']}"] if f["remark"] else []
+            if f["secondary"]:
+                out.append("  CAUTION: rests on a SECONDARY SOURCE for " + ", ".join(s["key"] or s["doi"] for s in f["supports"] if s["secondary"]))
+            out.append(f"  from {origin_text(f['origin'])}")
+        out += [] if mine else ["(none)"]
+    return out
 
 
 # ---------------------------------------------------------------- one unit

@@ -27,11 +27,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from papergraph.commands import AddLink, ProposeEdit, SetBullets, SetNote, bullets_base, execute, raw_hash
+from papergraph.commands import AddLink, ProposeEdit, SetBullets, SetNote, _is_unit, bullets_base, execute, raw_hash
 from papergraph.dependencies import read_sheet
 from papergraph.store import EDITABLE_KINDS, current_snapshot, open_edit, unit_raw
 from papergraph.textnorm import same_tex, text_hash
-from papergraph.vault.render import (ALLOW_LINE, DAMAGED_KEY, FOLDERS, HOT, INDEX, INDEX_KEY, NOTES_MARKER, REPORT_NOTES,
+from papergraph.vault.render import (ALLOW_LINE, DAMAGED_KEY, FOLDERS, HOT, INDEX, INDEX_KEY, LITERATURE, NOTES_MARKER, REPORT_NOTES,
                                      SHEETS, WIKI, current_path, note_links, note_owners, owner_of, read_regions,
                                      shown_edit, split_notes)
 
@@ -42,7 +42,7 @@ GIT_EXCLUDE = (".obsidian/workspace*.json", f"{TMP_PREFIX}*", f"{OLD_PREFIX}*", 
 _EXCLUDE_MARKS = ("# papergraph: begin", "# papergraph: end")
 INDEX_TIMEOUT = 600                  # seconds
 WRITES_KEY = "vault_writes"          # meta: path -> [sha256, owner] of the notes that a running write puts in place
-_OWN_PATH = re.compile(rf"(?:{WIKI})?(?:{'|'.join(FOLDERS)})/[^/]+\.md|{WIKI}(?:index|hot)\.md|0_[^/]+\.md")   # with the older layout
+_OWN_PATH = re.compile(rf"(?:{WIKI})?(?:{'|'.join(FOLDERS)})/[^/]+\.md|{LITERATURE}[^/]+\.md|{WIKI}(?:index|hot)\.md|0_[^/]+\.md")   # with the older layout
 _GENERATED = re.compile(r"---\n(?:(?!---\n).*\n)*?generated: true\n")
 _ID = re.compile(r"^id: (\S+)$", re.M)
 GIT_IDENTITY = ("-c", "user.name=PaperGraph", "-c", "user.email=papergraph@localhost")
@@ -369,10 +369,10 @@ def _user_edits(conn: sqlite3.Connection, path: str, disk: str, owner: str | Non
     """Every command that `disk` (a tracked file changed since its last write) carries for `owner`."""
     note = _user_edit(conn, path, disk, owner, notes, main)
     out: list = [note] if note is not None else []
-    if owner is None or owner_of(path, conn, main) != owner:
+    if owner is None or owner_of(path, conn, main) != owner or not _is_unit(conn, owner):   # a reviewed paper takes notes only
         return out
     body = split_notes(disk)[1] if NOTES_MARKER in disk else disk
-    owners = {r[0]: r[1] for r in conn.execute("SELECT path, owner_id FROM vault_files WHERE owner_id IS NOT NULL")}
+    owners = {r[0]: r[1] for r in conn.execute("SELECT path, owner_id FROM vault_files WHERE owner_id IN (SELECT id FROM units)")}
     for dst, reason in note_links(body, owners)[0]:
         label = " ".join(reason.split())[:200]   # as AddLink stores it
         link = AddLink(owner, dst, label)

@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 from papergraph.commands import FLAGS, AddLink, RemoveLink, SetFlag
 from papergraph.config import Config, PaperConfig
 from papergraph.gitmirror import Mirror
-from papergraph.literature import Library, parse_bib, short_authors
+from papergraph.literature import Library, bibliography, short_authors
 from papergraph.preview import image, resolve_graphic, table_rows
 from papergraph.query import citations, graph
 from papergraph.store import current_snapshot
@@ -107,18 +107,7 @@ def references_data(conn: sqlite3.Connection, paper: PaperConfig, mirror: Mirror
     indexed. Keyed by citation key."""
     v = _View(conn, paper)
     snap = current_snapshot(conn)
-    row = conn.execute("SELECT value FROM meta WHERE key='bibliography'").fetchone()
-    meta = json.loads(row[0]) if row else {"files": ["references.bib"], "items": {}}
-    bib: dict[str, dict[str, str]] = {}
-    if mirror is not None and snap is not None:
-        for f in meta.get("files", []):
-            try:
-                for k, e in parse_bib(mirror.read(snap["sha"], f)).items():
-                    bib.setdefault(k, e)
-            except (FileNotFoundError, RuntimeError):
-                pass
-    for k, text in (meta.get("items") or {}).items():
-        bib.setdefault(k, {"type": "bibitem", "title": text})
+    bib = bibliography(conn, mirror, snap["sha"] if snap is not None else None)
     contexts = citations(conn, v)
     keys = set(bib) | set(contexts)
     items = library.items(keys) if library is not None else {}

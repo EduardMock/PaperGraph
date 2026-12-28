@@ -19,6 +19,7 @@ from papergraph.changes import change_lines, snapshot_changes
 from papergraph.commands import bullets_base, raw_hash
 from papergraph.config import PaperConfig
 from papergraph.dependencies import Evidence, rendering_states
+from papergraph.literature import level_text, origin_text, reviews
 from papergraph.store import EDITABLE_KINDS, acceptances, current_snapshot, doc_parts, file_prefix, unit_labels
 from papergraph.texlex import CITE_NAME
 from papergraph.textnorm import lf, to_plain
@@ -27,6 +28,8 @@ from papergraph.vault.spoken import math_words, spoken
 WIKI = "wiki/"                      # everything PaperGraph generates
 INDEX, HOT = f"{WIKI}index.md", f"{WIKI}hot.md"
 SHEETS = f"{WIKI}sheets/"            # one sheet per section, of the author: read, never written, moved or deleted
+LITERATURE = f"{WIKI}literature/"     # one note per reviewed paper; not in FOLDERS, no older vault has it at the top
+FINDINGS_NOTE, FINDINGS_ID = f"{LITERATURE}findings.md", "literature"   # the findings across papers, and the owner of the text below
 FOLDERS = ("sections", "paragraphs", "figures", "equations", "reports")   # below WIKI; older vaults have them at the top
 HOT_ITEMS = 8                       # units named per line of the hot note, which stays under 500 words
 NOTES_HEADING = "## Notes"
@@ -216,6 +219,24 @@ def _note_owners(units: list[sqlite3.Row], kept: set[str], main: str) -> dict[st
     return out
 
 
+def _literature_paths(conn: sqlite3.Connection) -> dict[str, dict | None]:
+    """Path -> reference for the notes of the reviewed papers; None stands for the note of the findings."""
+    try:
+        refs, findings = reviews(conn)
+        kept = conn.execute("SELECT 1 FROM notes WHERE owner_id=? AND trim(body) != ''", (FINDINGS_ID,)).fetchone()
+    except sqlite3.OperationalError:   # a database from before these tables
+        return {}
+    out: dict[str, dict | None] = {FINDINGS_NOTE: None} if refs or findings or kept else {}
+    taken = {FINDINGS_NOTE}
+    for r in refs:
+        name = re.sub(r"[^\w.+-]+", "-", r["key"] or f"doi-{r['doi']}").strip(".-") or r["id"]
+        path = f"{LITERATURE}{name}.md"
+        path = path if path.lower() not in taken else f"{LITERATURE}{name}-{r['id']}.md"
+        taken.add(path.lower())
+        out[path] = r
+    return out
+
+
 def _link(path: str, alias: str) -> str:
     return f"[[{path.removesuffix('.md')}|{alias}]]"
 
@@ -281,6 +302,8 @@ class _View:
                                                              (LAST_BUILD_KEY, DAMAGED_KEY, INDEX_KEY, JOBS_KEY))}
         self.last_build, self.damaged = meta.get(LAST_BUILD_KEY), meta.get(DAMAGED_KEY, {})
         self.index_problem, self.jobs = meta.get(INDEX_KEY), meta.get(JOBS_KEY, {})
+        self.literature = _literature_paths(conn)
+        self.reviewed = {k: p for p, r in self.literature.items() if r is not None for k in r["keys"]}
         self.flag_of = {f["owner_id"]: f["flag"] for f in self.flags}
         self.number, self.beside = {}, {}   # paragraph -> its number in the section; -> (previous, next) in reading order
         seen: dict[str | None, int] = {}
@@ -426,6 +449,10 @@ class _View:
         flag = self.flag_of.get(uid)
         return [("flag", flag), ("tags", [base] + ([f"flag/{flag}"] if flag else []))]
 
+    def cite(self, key: str) -> str:
+        """A citation key for the reader, linked when the paper has a review note."""
+        return _link(self.reviewed[key], _cite(key)) if key in self.reviewed else _cite(key)
+
     def paragraph_line(self, p: sqlite3.Row) -> str:
         parts = [self.unit_link(p), f"{p['words']} words", _first_words(p["text_plain"])]
         refs = list(dict.fromkeys(self.ref_text(r, p["file"]) for r in self.unit_refs.get(p["id"], [])))
@@ -535,6 +562,8 @@ def _index(v: _View, sections: list[sqlite3.Row]) -> str:
             counts[f["rule"]] = counts.get(f["rule"], 0) + 1
     lines += ["", "## Open findings", ""]
     lines += _table(["Rule", "Open"], [[r, n] for r, n in sorted(counts.items())]) if counts else ["None."]
+    if v.literature:
+        lines += ["", "## Literature", "", f"{len(v.literature) - 1} papers with review notes: {_link(FINDINGS_NOTE, 'findings and list')}."]
     lines += ["", "## Reports", ""] + [f"- [[{WIKI}reports/{k}|{t}]]" for k, t in _REPORTS]
     return _doc(lines)
 
@@ -631,7 +660,7 @@ def _paragraph(v: _View, p: sqlite3.Row) -> str:
         lines.append(f"Section: {v.section_link(section)}")
     refs = list(dict.fromkeys(v.ref_text(r, p["file"]) for r in v.unit_refs.get(p["id"], []))) if live else []
     points = [r for r in refs if not r.startswith("cite:")]
-    cites = [_cite(r.removeprefix("cite:")) for r in refs if r.startswith("cite:")]
+    cites = [v.cite(r.removeprefix("cite:")) for r in refs if r.startswith("cite:")]
     beside = [f"{what}: {v.unit_link(n)}" for what, n in zip(("Previous", "Next"), v.beside.get(p["id"], ())) if n is not None]
     if beside:
         lines.append(" · ".join(beside))
@@ -785,6 +814,81 @@ def _labelled(v: _View, f: sqlite3.Row) -> str:
     return _with_notes(lines + v.marks(f["id"]), v.notes.get(f["id"]))
 
 
+# ---------------------------------------------------------------- literature
+
+def _own(text: str) -> str:
+    """Text of a review note, without anything that a marker or a link could be read from."""
+    return _safe(text).replace("<!--", "").replace("[[", "[").replace("]]", "]")
+
+
+def _literature_dates(conn: sqlite3.Connection, v: _View) -> dict[str, tuple[str, str]]:
+    """Like _dates: a reference is created with its first review note, updated with its files and the author's text."""
+    day = lambda table, column: {r[0]: r[1][:10] for r in conn.execute(
+        f"SELECT x.{column}, e.ts FROM {table} x JOIN events e ON e.seq = x.{'updated_seq' if table == 'notes' else 'seq'}")}
+    files, first, notes = day("literature_notes", "file"), day("literature_refs", "id"), day("notes", "owner_id")
+    refs = [r for r in v.literature.values() if r is not None]
+    out = {r["id"]: (first.get(r["id"], ""), max(first.get(r["id"], ""), notes.get(r["id"], ""),
+                                                 *(files[e["file"]] for e in r["entries"]))) for r in refs}
+    seen = [*first.values(), *files.values()] or [notes.get(FINDINGS_ID, "")]
+    return {**out, FINDINGS_ID: (min(seen), max(*seen, notes.get(FINDINGS_ID, "")))}
+
+
+def _reference(v: _View, r: dict, cited: dict) -> str:
+    """One reviewed paper: its record, what the review notes say of it and how they know, where the draft cites it."""
+    contexts = [c for k in r["keys"] for c in cited["keys"].get(k, {"contexts": []})["contexts"]]
+    name = _cite(r["key"]) if r["key"] else r["doi"]
+    lines = v.head("reference", f"{name}: {_own(r['title'])}", [
+        ("id", r["id"]), ("key", r["key"]), ("doi", r["doi"]), ("year", _Quoted(r["year"]) if r["year"] else None), ("cited", bool(contexts)),
+        ("source_levels", list(dict.fromkeys(c["source"] for c in r["claims"])))], r["id"], "active" if r["entries"] else "removed")
+    lines += ["", f"# {name}", "", _own(r["title"]), ""]
+    if not r["entries"]:
+        lines += ["Not current: the review notes do not have this paper any more. Do not use it as evidence."]
+    lines += [f"{what}: {_own(r[f])}" for what, f in (("Authors", "authors"), ("Journal", "journal"), ("Year", "year"), ("Checked", "checked")) if r[f]]
+    lines += [f"DOI: [{r['doi']}](<https://doi.org/{r['doi']}>)"] if r["doi"] else []
+    if r["claims"]:
+        lines += ["", "## Claims", "", "Statements of literature review notes, not passages that PaperGraph has read. The mark in front says "
+                  "what the reviewer had in hand.", ""]
+        for c in r["claims"]:
+            lines += [f"- **{_own(level_text(c))}** {_own(c['statement'])}",
+                      f"    - Scope: {_own(c['scope'])}" + (f". About: {c['about']}" if c["about"] else ""),
+                      *([f"    - Quote: \"{_own(c['quote'])}\""] if c["quote"] else []), f"    - From `{_own(origin_text(c['origin']))}`"]
+    elif r["entries"]:
+        lines += ["", "**NOT READ.** The review note has only the record of this paper, so it supports no claim."]
+    if r["remarks"]:
+        lines += ["", "## Remarks of the reviewer", "", "No statements of the paper.", "", *(f"- {_own(x)}" for x in r["remarks"])]
+    units = list(dict.fromkeys(c["unit"] for c in contexts))
+    lines += ["", "## Cited in", ""] + ([f"- {' · '.join(x for x in (v.section_title(v.by_id[u]['parent_id']), v.unit_link(v.by_id[u])) if x)}"
+                                         for u in units] or ["Not cited in the draft."])
+    beside = list(dict.fromkeys(k for t in cited["together"] if set(t["keys"]) & set(r["keys"]) for k in t["keys"] if k not in r["keys"]))
+    if beside:
+        lines += ["", "## Cited together with", ""] + [f"- {v.cite(k)}" for k in beside]
+    lines += ["", f"Across papers: {_link(FINDINGS_NOTE, 'findings')}"]
+    return _with_notes(lines, v.notes.get(r["id"]))
+
+
+def _findings_note(v: _View, conn: sqlite3.Connection) -> str:
+    """The findings across papers with what they rest on, and the list of the reviewed papers."""
+    from papergraph.query import positioning_data, rests_text, support_text   # query builds on this module
+    paths = {r["doi"] or r["key"]: p for p, r in v.literature.items() if r is not None}
+    lines = v.head("findings", f"{v.paper.key}: findings across papers", [("id", FINDINGS_ID)], FINDINGS_ID) + ["", "# Findings across papers"]
+    found = positioning_data(conn, v.paper)["findings"]
+    for kind in dict.fromkeys(f["kind"] for f in found):
+        lines += ["", f"## {kind.capitalize()}", ""]
+        for f in (f for f in found if f["kind"] == kind):
+            lines.append(f"- {_own(f['statement'])}")
+            lines += [f"    - Rests on {rests_text(f)}"] if f["whole_file"] else \
+                [f"    - Rests on {_link(paths[s['doi'] or s['key']], _own(support_text(s)))}" for s in f["supports"]]
+            lines += [f"    - Remark: {_own(f['remark'])}"] if f["remark"] else []
+            lines += ["    - **CAUTION: rests on a SECONDARY SOURCE**"] if f["secondary"] else []
+            lines.append(f"    - From `{_own(origin_text(f['origin']))}`")
+    rows = [[_link(p, _cite(r["key"]) if r["key"] else r["doi"]).replace("|", "\\|"), _own(r["title"]),
+             ", ".join(dict.fromkeys(c["source"] for c in r["claims"])) or "not read"] for p, r in v.literature.items() if r is not None]
+    lines += ["", "## Reviewed papers", ""]
+    head = ["Paper", "Title", "Source levels"]
+    lines += [f"| {' | '.join(head)} |", "|---|---|---|", *(f"| {a} | {_cell(b)} | {c} |" for a, b, c in rows)] if rows else ["None."]
+    return _with_notes(lines, v.notes.get(FINDINGS_ID))
+
+
 # ---------------------------------------------------------------- reports
 
 def _report_head(v: _View, title: str) -> list[str]:
@@ -931,6 +1035,11 @@ def render_vault(conn: sqlite3.Connection, paper: PaperConfig) -> dict[str, str]
         files[v.path(f)] = _labelled(v, f)
     for b in v.rendered(_BLOCK_KINDS):
         files[v.path(b)] = _paragraph(v, b)
+    if v.literature:
+        from papergraph.query import refs_data         # query builds on this module
+        v.dates |= _literature_dates(conn, v)
+        cited = refs_data(conn, paper)
+        files |= {p: _reference(v, r, cited) if r is not None else _findings_note(v, conn) for p, r in v.literature.items()}
     files[f"{WIKI}reports/check.md"] = _check(v)
     files[f"{WIKI}reports/todos.md"] = _todos(v)
     files[f"{WIKI}reports/dormant.md"] = _dormant(v)
@@ -954,10 +1063,12 @@ def split_notes(content: str) -> tuple[str, str]:
 
 
 def note_owners(conn: sqlite3.Connection, main: str) -> dict[str, str]:
-    """Path -> unit id of every note of a unit, by the same rule as render_vault; main is the paper's main file."""
+    """Path -> id of every note with a part of the author, by the same rule as render_vault: units and reviewed papers.
+    main is the paper's main file."""
     rows = conn.execute(f"SELECT * FROM units WHERE kind IN ({','.join('?' * len(NOTE_KINDS))})", NOTE_KINDS).fetchall()
     rows.sort(key=order_key(doc_parts(conn), main))
-    return {p: r["id"] for p, r in _note_owners(rows, _kept_units(conn), main).items()}
+    return {**{p: r["id"] for p, r in _note_owners(rows, _kept_units(conn), main).items()},
+            **{p: r["id"] if r is not None else FINDINGS_ID for p, r in _literature_paths(conn).items()}}
 
 
 def owner_of(path: str, conn: sqlite3.Connection, main: str) -> str | None:

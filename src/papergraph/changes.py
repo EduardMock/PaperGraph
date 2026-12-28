@@ -11,7 +11,8 @@ _ORIGIN = {"overleaf": "overleaf", "build": "build"}   # every other origin is a
 _COMMANDS = {"ProposeEdit": "edits proposed", "WithdrawEdit": "edits withdrawn", "SetBullets": "bullets set",
              "AcceptBullets": "acceptances", "RecordRendering": "renderings recorded",
              "AddLink": "links added", "RemoveLink": "links removed",
-             "SetFlag": "flags", "SetNote": "notes", "DismissFinding": "findings dismissed"}
+             "SetFlag": "flags", "SetNote": "notes", "DismissFinding": "findings dismissed",
+             "IngestLiterature": "review notes taken in"}
 
 
 def snapshot_changes(conn: sqlite3.Connection, last: int | None = None, since: str | None = None) -> list[dict]:

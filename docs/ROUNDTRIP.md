@@ -52,6 +52,8 @@ New tables, created like `flags` and `user_links` (`CREATE TABLE IF NOT EXISTS`,
 | `edits` | `id` PK (`e0001`), `unit_id`, `base_hash`, `new_tex`, `origin` (`vault`/`cli`/`mcp`), `allow_anchors` (0/1), `status`, `reason`, `commit_sha`, `created_seq`, `decided_seq`, `record` (JSON) | the queue. `status`: `pending`, `conflict`, `applied`, `rejected`, `withdrawn`, `reverted`. At most one `pending` or `conflict` edit per unit: a newer one withdraws the older. `record` is the review record that came with the text |
 | `identity_hints` | `text_hash`, `kind`, `unit_id` | written by `build` before its sync, consumed by the next snapshot |
 | `build_baselines` | `sha` PK, `undefined`, `pages`, `ok` | result of `build_cmd` on a commit, so the gate compares against the base without building it twice |
+| `literature_notes` | `file` PK, `body`, `seq` | the text of each literature review note, by its path ([LITERATURE.md](LITERATURE.md)). Entries, claims and findings are read from it on every question |
+| `literature_refs` | `id` PK (`r0001`), `doi`, `key`, `title`, `seq` | a lasting id for each reviewed paper, so its note in the vault keeps the author's part when the key or the DOI changes |
 
 Commands (all through `commands.execute`, so all in the event log):
 
@@ -63,6 +65,7 @@ Commands (all through `commands.execute`, so all in the event log):
 | `ProposeEdit(unit_id, new_tex, base_hash, origin, allow_anchors, record)` | unknown or retired unit, kind not editable, a `record` whose review is not `passed`, an edit of the CLI or of an agent while the unit has an open edit that the author made in the vault, `new_tex` equals the current raw text (then: withdraw any pending edit, status `noop`). A stale `base_hash` is stored with status `conflict`, never dropped |
 | `WithdrawEdit(unit_id, origin)` | no pending or conflict edit, or an agent asks and the edit is one of the vault |
 | `DecideEdit(edit_id, status, reason, commit_sha)` | internal, used by `build` |
+| `IngestLiterature(files, sources)` | any problem of the form, a key or DOI that `sources` (`.bib`, Zotero) contradicts, a finding without its entry, or the removal of a file that is not stored. All files or none. The event holds digests, no text. The same texts again are `noop` |
 
 ## State of a rendering
 
@@ -222,6 +225,7 @@ interrupted replacement is finished by the next sync.
 | `wiki/index.md` | sections with word counts, open findings, reports |
 | `wiki/hot.md` | what is open now, in under 500 words: edits, bullets, flags, findings. States only, no claims |
 | `wiki/{sections,paragraphs,figures,equations,reports}/` | one note per unit, one per report |
+| `wiki/literature/` | one note per reviewed paper, and `findings.md`. Only when review notes are stored |
 | `.vault-meta/` | runtime files of the search tools. Excluded from the vault git before the first index run |
 
 - **Properties** of every note: `title`, `type`, `status`, `created`, `updated`, `tags`. The dates come from the stored
@@ -408,6 +412,8 @@ A unit changed in the source while an edit of it is pending shows as `conflict` 
 | `papergraph phrases <paper> [<unit>] [...]` | above, "Phrases" |
 | `papergraph corpus build \| find [...]` | above, "Phrases" |
 | `papergraph context <paper> <unit> --for-writer [...]` | above, "Phrases" |
+| `papergraph ingest <paper> <path> [--check \| --remove]` | takes in literature review notes, [LITERATURE.md](LITERATURE.md) |
+| `papergraph literature <paper> [--key K \| --section RX \| --findings] [--find TEXT] [--json]` | cited papers with Zotero item, index state and review claims, or the findings across papers |
 
 ## Way back
 
@@ -421,6 +427,9 @@ A unit changed in the source while an edit of it is pending shows as `conflict` 
 | `prepare` | `prepare --undo` |
 | `dismiss` | not possible |
 | flag, link, note | clear it in the app |
+| `ingest` | `ingest` with the earlier text of the file, or `ingest --remove`. The vault git has the earlier notes. After `--remove`, a note that holds text of the author stays, marked `Not current` |
+| `ingest --remove` | `ingest` with the same path |
+| `ingest --check`, `literature` | change nothing |
 | `state`, `phrases`, `context`, `corpus find`, `map`, `refs`, `unit`, `changes` | change nothing |
 | `corpus build` | delete the folder of the corpus. A second run with the same `--out` replaces its generated notes |
 
@@ -436,6 +445,8 @@ refusals have the same text.
 | `context` | `context`, with the present text |
 | `writer` | `context --for-writer`, without samples unless `samples` is given. It never holds the present wording |
 | `corpus_find` | `corpus find` |
+| `literature`, `positioning` | `literature`, and `literature --findings` |
+| `ingest` | `ingest`: `add`, `check`, `remove` |
 | `annotate` | flag, note or link of the app |
 | `bullets` | `bullets`: set or accept, both with the base that was read |
 | `edit` | `edit`, with `record`, and the withdrawal of an open edit |
@@ -452,6 +463,7 @@ refusals have the same text.
 | Tree gates | failing `build_cmd` rolls back: `HEAD`, hub and store unchanged, edit still pending. A new lint finding rolls back |
 | Permission | each refusal of a proposal, a vault edit, a unit without bullets, a record that names other bullets, the record in the store after a build, undo, a resumed build |
 | Agent server | the list of tools, the same answers and refusals as the CLI, no present wording in `writer`, a round trip |
+| Literature notes | each refusal, all files or none, the same file again, a changed and a removed one, the author's part of a note, a key that comes later, claims only without a passage, the level in every answer |
 | Preconditions | dirty work clone, wrong branch, remote `origin` (`https://…`, `git@host:…`), store behind `HEAD`: each refused |
 | Conflict | the source changed after the edit was proposed: status `conflict`, the note shows both texts, the build skips it |
 | Identity | an edited unit keeps its id, note, flag and links. A unit rewritten completely (itemize → prose) keeps its id. `--undo` restores the bytes and the ids |
